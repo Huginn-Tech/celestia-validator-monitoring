@@ -153,7 +153,7 @@ Some lines clear by themselves once the other boxes are installed and your steps
 
 Right after an install, `doctor` on the monitor can take up to a minute while Prometheus starts and scrapes each target once. Any metric check 12 lists as `WARN` needs a look.
 
-While a node's metrics have never been read, NodeNotAdvancing and ValidatorNotSigning do not page for the height or the signature they cannot see: ServiceDown or MonitorCannotReach reports that node's endpoint as a message ([alerts.md](alerts.md#nodenotadvancing)). In the same way FibreDown does not page while a Fibre box's node_exporter has never answered and no Fibre has run ([alerts.md](alerts.md#fibredown)). A monitor on a box of its own sends nothing about the boxes until one of them has answered it: run `doctor` on the monitor once the boxes are installed, and check 11 lists each target that does not answer ([alerts.md](alerts.md#monitorcannotreach)).
+While a node's scrape fails and Prometheus has read no height (or no last signed height) in the last day, as before the nodes' metrics are on, NodeNotAdvancing and ValidatorNotSigning do not page for what they cannot see: ServiceDown or MonitorCannotReach reports that node's endpoint as a message ([alerts.md](alerts.md#nodenotadvancing)). In the same way FibreDown does not page while a Fibre box's node_exporter scrape fails and no Fibre has run in the last day ([alerts.md](alerts.md#fibredown)), and a monitor on a box of its own does not page that it reaches no box until one of them has answered it: each box that does not answer gets its MonitorCannotReach message instead ([alerts.md](alerts.md#monitorcannotreach)).
 
 ## 7. Open Grafana and test the alert paths
 

@@ -244,10 +244,10 @@ tests:
 
   # A new install of the monitor on its own host before any Celestia host: no target on val-1 or
   # fibre-1 has ever answered (25 hours here). The page needs a host that answered, so it stays
-  # quiet, not even pending, and the per-host messages give way to it as on any loss of every host:
-  # nothing is sent about the hosts (docs/alerts.md#monitorcannotreach names this case; doctor's
-  # check 11 on the monitor lists the targets). Nor do ServiceDown, NodeNotAdvancing and FibreDown.
-  - name: New install, no Celestia host has answered; no MonitorCannotReach, page or message
+  # quiet, not even pending. The per-host messages give way to the page only where it can fire, so
+  # each host gets its message after 3 minutes, and it goes on firing; ServiceDown leaves those hosts
+  # to it. NodeNotAdvancing and FibreDown wait for a host that answers.
+  - name: New install, no Celestia host has answered; a message for each host and no page
     interval: 1m
     input_series:
       - series: >-
@@ -272,22 +272,50 @@ tests:
           up{job="node",instance="10.20.0.3:9910",host="mon-1",role="monitor"}
         values: '1x1510'
     promql_expr_test:
-      - expr: ALERTS{alertname="MonitorCannotReach"}
+      - expr: ALERTS{alertname="MonitorCannotReach",severity="page"}
         eval_time: 10m
         exp_samples: []
-      - expr: ALERTS{alertname="MonitorCannotReach"}
+      - expr: ALERTS{alertname="MonitorCannotReach",severity="page"}
         eval_time: 25h
         exp_samples: []
     alert_rule_test:
-      - eval_time: 10m
+      - eval_time: 2m
         alertname: MonitorCannotReach
         exp_alerts: []
-      - eval_time: 30m
+      - eval_time: 3m
         alertname: MonitorCannotReach
-        exp_alerts: []
+        exp_alerts:
+          - exp_labels:
+              severity: message
+              host: fibre-1
+            exp_annotations:
+              summary: "fibre-1 answers on none of its metrics endpoints."
+              description: "Check the host and its link to mon-1. The alerts that read this host cannot fire."
+              runbook: "https://github.com/Huginn-Tech/celestia-validator-monitoring/blob/main/docs/alerts.md#monitorcannotreach"
+          - exp_labels:
+              severity: message
+              host: val-1
+            exp_annotations:
+              summary: "val-1 answers on none of its metrics endpoints."
+              description: "Check the host and its link to mon-1. The alerts that read this host cannot fire."
+              runbook: "https://github.com/Huginn-Tech/celestia-validator-monitoring/blob/main/docs/alerts.md#monitorcannotreach"
       - eval_time: 25h
         alertname: MonitorCannotReach
-        exp_alerts: []
+        exp_alerts:
+          - exp_labels:
+              severity: message
+              host: fibre-1
+            exp_annotations:
+              summary: "fibre-1 answers on none of its metrics endpoints."
+              description: "Check the host and its link to mon-1. The alerts that read this host cannot fire."
+              runbook: "https://github.com/Huginn-Tech/celestia-validator-monitoring/blob/main/docs/alerts.md#monitorcannotreach"
+          - exp_labels:
+              severity: message
+              host: val-1
+            exp_annotations:
+              summary: "val-1 answers on none of its metrics endpoints."
+              description: "Check the host and its link to mon-1. The alerts that read this host cannot fire."
+              runbook: "https://github.com/Huginn-Tech/celestia-validator-monitoring/blob/main/docs/alerts.md#monitorcannotreach"
       - eval_time: 10m
         alertname: ServiceDown
         exp_alerts: []

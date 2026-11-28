@@ -1963,12 +1963,13 @@ jobs:
       # no such example. It fails unless each comes out byte for byte as the base branch's, apart from the
       # scenarios in changed, whose renders this branch changes on purpose: all of them, as NodeNotAdvancing
       # without a height and ValidatorNotSigning without a last signed height page only for one that was
-      # there (read in the last day, the page firing already, or every node's metrics endpoint answering),
+      # there (read in the last day, the page firing in the last hour, or every node's scrape succeeding),
       # and, with Fibre on, FibreDown's unit check only for a Fibre that was there (one seen running in the
-      # last day, the page firing already, or every Fibre host's node_exporter reading systemd), and where
-      # the monitor has a host of its own MonitorCannotReach's page only after a host answered in the last
-      # day or while it fires (all but single for those two): the expressions of those four rules only, no
-      # text, hold or label.
+      # last day, the page firing in the last hour, or every Fibre host's node_exporter scrape succeeding
+      # and reading systemd), and where the monitor has a host of its own MonitorCannotReach's page only
+      # after a host answered in the last day or it fired in the last hour, its per-host message giving
+      # way to the page only then (all but single for those two): the expressions of those five rules
+      # only, no text, hold or label.
       # The base branch's renders first get the text changes in renames (sed expressions), which this
       # branch makes in every render: none. The differences are in the job summary.
       - name: The rules and dashboard settings render as on the base branch

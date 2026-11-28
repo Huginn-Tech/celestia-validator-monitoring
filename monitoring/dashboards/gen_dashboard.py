@@ -253,7 +253,9 @@ IN_SET_OR_NEW = "(%s or max(count_over_time(%s[2m])) < 2)" % (IN_SET, LSH)
 # a single height (right after Prometheus starts) shows no change either way, so it needs two.
 STALL_SEEN = "(count_over_time(max(%s)[2m:]) > 1)" % H
 STALL = "((changes(max(%s)[2m:]) == 0) and on () %s)" % (H, STALL_SEEN)
-# Blocks since the validator's last signature on any node, uncapped, as ValidatorNotSigning.
+# Blocks since the validator's last signature on any node, uncapped, as ValidatorNotSigning counts them
+# while a node shows a last signed height. With none on any node this is the full height, while the rule
+# counts that only for a last signed height that was there (its had() in the rules template).
 BLOCKS_SINCE = "(max(%s) - (max(%s) or max(%s) * 0))" % (H, LSH, H)
 # Prometheus scraped itself through this minute (three of its four 15 s scrapes): minutes without
 # monitoring leave every share, and so does the minute in which Prometheus starts, whose rules have
@@ -887,10 +889,12 @@ def missed_in_block():
 
 
 def blocks_since_signature(cap):
-    """Blocks since the validator's last signature on any node, as ValidatorNotSigning computes
-    it, capped at cap: the highest height of all nodes minus the highest last signed height.
-    Only the node the signer is connected to reports a last signed height, so the value follows
-    the signer from node to node. Until the first signature after a start, it is the full height."""
+    """Blocks since the validator's last signature on any node, capped at cap: the highest height of
+    all nodes minus the highest last signed height, as ValidatorNotSigning computes it while a node
+    shows a last signed height. Only the node the signer is connected to reports a last signed
+    height, so the value follows the signer from node to node. Until the first signature after a
+    start, it is the full height; the rule counts that only for a last signed height that was there
+    (read in the last day, the page fired in the last hour, or every node's scrape succeeding)."""
     return "clamp_max(%s, %s)" % (BLOCKS_SINCE, num(cap))
 
 
