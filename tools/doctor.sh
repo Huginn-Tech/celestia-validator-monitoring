@@ -299,6 +299,8 @@ unit_loaded() { [[ $(unit_prop "$1" LoadState) == loaded ]]; }
 # unit -> the file its output goes to instead of the journal, empty for the journal: the last
 # StandardOutput= of its unit file and drop-ins where that is append:, file: or truncate: with a
 # path, else such a StandardError=. "journalctl -u" shows nothing of what the unit writes there.
+# A path with a systemd specifier (%) or a blank is not printed, so the fixes name the journal: doctor
+# cannot expand specifiers, and a command with that path as written would read the wrong file.
 unit_log_file() {
   systemctl cat "$1" 2>/dev/null | awk '
     /^[ \t]*StandardOutput[ \t]*=/ { o = $0 }
@@ -310,7 +312,7 @@ unit_log_file() {
         sub(/[ \t]+$/, "", v[i])
         if (v[i] ~ /^(append|file|truncate):\//) {
           sub(/^[a-z]+:/, "", v[i])
-          print v[i]
+          if (v[i] !~ /[% \t]/) print v[i]
           exit
         }
       }
@@ -1538,16 +1540,22 @@ signer_insecure_on() { # argv, config file -> true when it is on
 # stopped standby: an inactive unit with a closed port is then expected, and the
 # monitor (check 19) tells which host is active.
 check_fibre_service() {
-  local name="fibre service" unit=${C[fibre_unit]} state port=${C[fibre_port]} argv addr="" cfg note="" l="" closed boot off logcmd
+  local name="fibre service" unit=${C[fibre_unit]} state port=${C[fibre_port]} argv addr="" cfg note="" l="" closed boot off logread f
   if fibre_skip 6 "$name"; then return; fi
   if ! unit_loaded "$unit"; then
     report FAIL 6 "$name" "$unit.service not found. Fix: set celestia_mon_units.fibre (or --fibre-unit) to the name of Fibre's systemd unit"
     return
   fi
   state=$(unit_prop "$unit" ActiveState)
-  # Where the fixes below read Fibre's log: the journal, or the file the unit writes its output to.
-  logcmd=$(unit_log_file "$unit")
-  if [[ -n $logcmd ]]; then logcmd="tail -n 100 $logcmd"; else logcmd="journalctl -u $unit -n 100"; fi
+  # What the fixes below read, quoted: the journal, or the file the unit writes its output to and the
+  # unit's status. systemd's own lines stay in the journal: with the file's directory missing the
+  # unit fails with status 209/STDOUT before Fibre runs, and the file never exists.
+  f=$(unit_log_file "$unit")
+  if [[ -n $f ]]; then
+    logread="\"tail -n 100 $f\" and \"systemctl status $unit\" (systemd's own lines, such as status 209/STDOUT when the file's directory does not exist, are in the journal only)"
+  else
+    logread="\"journalctl -u $unit -n 100\""
+  fi
   # Fibre listens on --server-listen-address, else server_listen_address in
   # <home>/config/server_config.toml, else 0.0.0.0:7980.
   if [[ -z $port ]]; then
@@ -1577,16 +1585,16 @@ check_fibre_service() {
         if [[ $boot == *-runtime ]]; then off="systemctl disable --runtime $unit"; fi
         report WARN 6 "$name" "standby: $unit.service is $state, but its unit file is $boot, so a reboot of this host starts it next to the active Fibre; two Fibre instances must never be live at the same time. Fix: \"$off\" (it neither starts nor stops the unit)"
       elif [[ $state == failed ]]; then
-        report WARN 6 "$name" "standby: $unit.service is failed, so it last stopped with an error. Fix: read \"$logcmd\" so it starts cleanly when promoted, then \"systemctl reset-failed $unit\" (which does not start it)"
+        report WARN 6 "$name" "standby: $unit.service is failed, so it last stopped with an error. Fix: read $logread so it starts cleanly when promoted, then \"systemctl reset-failed $unit\" (which does not start it)"
       else
         closed="its listen port is unknown (pass --fibre-port)"
         if [[ $port =~ ^[0-9]+$ ]]; then closed="port $port is closed$note"; fi
         report OK 6 "$name" "standby: $unit.service is inactive and $closed, as expected while another Fibre host is active (check 19 on the monitor shows which)"
       fi
     elif fibre_standby_layout; then
-      report FAIL 6 "$name" "$unit.service is $state. Fix: read \"$logcmd\"; check 19 on the monitor shows whether another Fibre host is active before you start or stop Fibre here"
+      report FAIL 6 "$name" "$unit.service is $state. Fix: read $logread; check 19 on the monitor shows whether another Fibre host is active before you start or stop Fibre here"
     else
-      report FAIL 6 "$name" "$unit.service is $state. Fix: read \"$logcmd\", then \"systemctl start $unit\" (on a standby Fibre host, list every Fibre host in fibre_hosts so a stopped unit counts as the standby)"
+      report FAIL 6 "$name" "$unit.service is $state. Fix: read $logread, then \"systemctl start $unit\" (on a standby Fibre host, list every Fibre host in fibre_hosts so a stopped unit counts as the standby)"
     fi
     return
   fi
@@ -1595,7 +1603,7 @@ check_fibre_service() {
     return
   fi
   if [[ -z $l ]]; then
-    report FAIL 6 "$name" "$unit.service is active but nothing listens on port $port$note. Fix: read \"$logcmd\", then restart Fibre (\"systemctl restart $unit\") at a moment you choose"
+    report FAIL 6 "$name" "$unit.service is active but nothing listens on port $port$note. Fix: read $logread, then restart Fibre (\"systemctl restart $unit\") at a moment you choose"
     return
   fi
   report OK 6 "$name" "$unit.service active, listening on ${l//$'\n'/, }"
@@ -2419,6 +2427,14 @@ near_sample_limit() {
   done < <(prom_vector 'max by (job) (scrape_samples_post_metric_relabeling)' job)
 }
 
+# "<job> <scrape_timeout>" of each scrape job, from the configuration Prometheus runs, which states
+# each job's timeout (its own or the global one).
+scrape_timeouts() {
+  http_get "${C[prometheus_url]%/}/api/v1/status/config" | sed 's/\\n/\n/g' | awk '
+    /^ *- job_name: / { job = $NF; gsub(/[^A-Za-z0-9_.:-]/, "", job) }
+    /^ *scrape_timeout: [0-9a-z]+ *$/ && job != "" { print job, $NF }'
+}
+
 target_fix() { # scrape job -> what to check when its target is down
   case $1 in
     celestia-app) printf '%s' "celestia-app: run celestia-mon-doctor on that validator or backup node host (check 1 shows the node's metrics setting)" ;;
@@ -2435,16 +2451,19 @@ target_fix() { # scrape job -> what to check when its target is down
 PROM_OK=0
 check_stack() {
   local name="monitor stack" prom=${C[prometheus_url]%/} am=${C[alertmanager_url]%/} code end total t
-  local job n l why refused=0 other=0 timed=0 u d hp
+  local job n l why refused=0 other=0 timed=0 u d hp j
   # What a scrape near or over its sample limit, and a celestia-app scrape near or over its time, come from.
   # The listed command leaves out the series with a peer_id label, which the celestia-app job drops
   # before Prometheus counts the scrape.
   local largest="\"curl -s <url> | grep -v -e '^#' -e 'peer_id=' | cut -d'{' -f1 | sort | uniq -c | sort -rn | head\" from this host lists the metrics with the most series: report them in an issue of this package, whose scrape jobs set the limits"
   local grown="the node's per-peer metrics grow from its start and reset at the next celestia-appd restart; above 10 s the scrape fails and ServiceDown fires"
-  # What a scrape that ran out of its time most often comes from.
-  local silent="the port does not answer from this host: the box is not installed yet, the metrics there are off or bound to another address, or a firewall is between"
+  # What a scrape of a target on another host (jobs celestia-app, node and otelcol) that ran out of its
+  # time most often comes from; within is " within <its scrape_timeout>" where those jobs share one.
+  # Metrics that are off or bound to another address answer "connection refused" at once. The targets
+  # on this host keep the fix of their job alone.
+  local within="" silent
   local -a fixes=() near=() over=() notes=() timedout=() slowed=()
-  local -A seen=() lastgood=()
+  local -A seen=() lastgood=() timedjob=() jobtimeout=()
   if ! has_role monitor; then report SKIP 11 "$name" "not the monitor host"; return; fi
   # Prometheus answers 503 until it has loaded its data, as it does right after
   # an install; the first scrape of each target follows within one interval.
@@ -2505,7 +2524,12 @@ check_stack() {
         continue
       fi
       if [[ $t == *"(context deadline exceeded)" ]]; then
-        timed=$((timed + 1))
+        case ${t%% *} in
+          celestia-app | node | otelcol)
+            timed=$((timed + 1))
+            timedjob[${t%% *}]=1
+            ;;
+        esac
         if [[ $t == "celestia-app "* ]]; then
           u=${t#celestia-app }
           timedout+=("${u%% *}")
@@ -2517,14 +2541,17 @@ check_stack() {
         fixes+=("$(target_fix "$t")")
       fi
     done
-    # A scrape that ran out of its time (10 s) reads the same in Prometheus for a port that does not
-    # answer and for a metrics page that takes too long, and the first is far more common. So the
-    # node's per-peer metrics are named only for a celestia-app target whose last scrape that worked,
-    # in the last day, already took over 5 s (as TARGETS_SLOW): instance and seconds of each.
+    # A scrape that ran out of its time reads the same in Prometheus for an address where nothing
+    # answers (a host down or not reachable, a firewall that drops) and for a metrics page that takes
+    # too long, and the first is far more common. So the node's per-peer metrics are named only for a
+    # celestia-app target whose last scrape that worked, in the last 7 days, already took over 5 s (as
+    # TARGETS_SLOW): instance and seconds of each. Those series grow until celestia-appd restarts, so
+    # its scrapes can fail for days. The subquery runs once, at Prometheus's 15 s evaluation step:
+    # 40320 steps over the few celestia-app targets.
     if ((${#timedout[@]} > 0)); then
       while read -r hp d; do
         if [[ -n $hp && -n $d ]]; then lastgood[$hp]=$d; fi
-      done < <(prom_vector 'last_over_time((scrape_duration_seconds{job="celestia-app"} and on (job, instance) up{job="celestia-app"} == 1)[1d:]) > 5' instance)
+      done < <(prom_vector 'last_over_time((scrape_duration_seconds{job="celestia-app"} and on (job, instance) up{job="celestia-app"} == 1)[7d:]) > 5' instance)
       for u in "${timedout[@]}"; do
         hp=$(url_hostport "$u")
         d=""
@@ -2551,6 +2578,12 @@ check_stack() {
     if ((${#slowed[@]} > 0)); then t+="${t:+; }context deadline exceeded on $(join "${slowed[@]}"): $grown"; fi
     if ((timed > ${#slowed[@]})); then
       if ((${#slowed[@]} > 0)); then u=" on the others"; else u=""; fi
+      # The timeout of those jobs, where Prometheus states one and they share it.
+      while read -r j d; do
+        if [[ -n $j && -n ${timedjob[$j]+set} ]]; then jobtimeout[$d]=1; fi
+      done < <(scrape_timeouts)
+      if ((${#jobtimeout[@]} == 1)); then within=" within ${!jobtimeout[*]}"; fi
+      silent="nothing at that address answered$within: the host is down or not reachable on the private network, or a firewall drops the connection (a closed port, or metrics that are off or bound to another address, answer \"connection refused\" instead)"
       t+="${t:+; }context deadline exceeded$u: $silent"
     fi
     if ((${#fixes[@]} > 0)); then
@@ -3005,7 +3038,7 @@ check_node_lag() {
 # must be. None active is what the FibreDown alert pages for; two break the
 # active-passive rule (two Fibre instances must never be live at the same time).
 check_fibre_active() {
-  local name="fibre active" unit h extra="" log=""
+  local name="fibre active" unit h extra="" log="" fix=""
   local -a hosts=() on=() off=() unknown=()
   if ! has_role monitor; then report SKIP 19 "$name" "not the monitor host"; return; fi
   if ! fibre_on; then report SKIP 19 "$name" "Fibre is disabled"; return; fi
@@ -3029,11 +3062,16 @@ check_fibre_active() {
     report FAIL 19 "$name" "cannot tell which Fibre host is active${extra}. Fix: apply check 11's fix for those node_exporter targets"
   elif ((${#on[@]} == 0)); then
     unit=$(fibre_unit_word "${hosts[@]}")
-    # Where a Fibre host's unit writes its output to a file, the journal has nothing of it.
+    # Each host's log: the file its Fibre unit writes its output to, where the journal has nothing of
+    # it, else its journal. No word on when FibreDown pages: on a new install it waits for a Fibre
+    # that ran or for every Fibre host to be read (docs/alerts.md#fibredown).
     for h in "${hosts[@]}"; do
-      if [[ -n $h && -n $(fibre_log_of "$h") ]]; then log="the file that host's Fibre unit writes its output to, else "; fi
+      [[ -n $h ]] || continue
+      log=$(fibre_log_of "$h")
+      if [[ -n $log ]]; then log="tail -n 100 $log"; else log="journalctl -u $(fibre_unit_of "$h") -n 100"; fi
+      fix+="${fix:+; }on $h, \"$log\""
     done
-    report FAIL 19 "$name" "no Fibre unit ($(fibre_unit_names "${hosts[@]}")) is active on any Fibre host${extra}; the FibreDown alert pages after 10 minutes. Fix: start Fibre on one Fibre host (read $log\"journalctl -u $unit -n 100\" there, then \"systemctl start $unit\"), and if x/valaddr registers another host, point it at the one you started: $(set_host_fix "<its public host:port>") (check 5 on the validator shows the registration)"
+    report FAIL 19 "$name" "no Fibre unit ($(fibre_unit_names "${hosts[@]}")) is active on any Fibre host${extra}. Fix: start Fibre on one Fibre host (read its log first: $fix; then \"systemctl start $unit\" there), and if x/valaddr registers another host, point it at the one you started: $(set_host_fix "<its public host:port>") (check 5 on the validator shows the registration)"
   elif ((${#on[@]} > 1)); then
     unit=$(fibre_unit_word "${on[@]}")
     report WARN 19 "$name" "Fibre is active on $(join "${on[@]}") ($(fibre_unit_names "${on[@]}"))${extra}: two Fibre instances must never be live at the same time. Fix: stop Fibre (\"systemctl stop $unit\") on every host but the one x/valaddr registers (check 5 on the validator shows it)"

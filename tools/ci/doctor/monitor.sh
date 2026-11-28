@@ -412,7 +412,8 @@ grep -Eq '^FAIL +11 +monitor stack +1 of 2 scrape targets down: celestia-app htt
   { echo "check 11 did not report the scrape Prometheus refused"; exit 1; }
 says 11 'Fix: sample limit exceeded (celestia-app 13 samples, limit 12): "curl -s <url> | grep -v -e '
 
-# Check 11 on a celestia-app scrape that runs out of its time (10 s here, as on an install).
+# Check 11 on a celestia-app scrape that runs out of its time (10 s here, as on an install, which
+# the line names from Prometheus's configuration).
 # tools/ci/slow_stub.py answers after the seconds in delay.txt. With 60 from the first scrape on, the
 # target has never answered: the line gives the plain causes and not the node's per-peer metrics.
 # With 6 the scrape works and takes long, a warning. With 60 again the last scrape that worked took
@@ -434,7 +435,8 @@ out=$(bash "$GITHUB_WORKSPACE/tools/doctor.sh" --config /dev/null --roles monito
 printf '%s\n' "$out"
 grep -Eq '^FAIL +11 +monitor stack +1 of 2 scrape targets down: celestia-app http://127\.0\.0\.1:9266/metrics \(context deadline exceeded\)\. Their last scrape failed, ' <<<"$out" ||
   { echo "check 11 did not report the scrape that ran out of its time"; exit 1; }
-says 11 'Fix: context deadline exceeded: the port does not answer from this host: the box is not installed yet, the metrics there are off or '
+says 11 'Fix: context deadline exceeded: nothing at that address answered within 10s: the host is down or not reachable on the private network, '
+says 11 'or a firewall drops the connection (a closed port, or metrics that are off or bound to another address, answer "connection refused" instead)'
 if grep -E '^FAIL +11 ' <<<"$out" | grep -qF 'per-peer'; then
   echo "check 11 names the node's per-peer metrics for a target that has never answered"
   exit 1
@@ -451,8 +453,8 @@ out=$(bash "$GITHUB_WORKSPACE/tools/doctor.sh" --config /dev/null --roles monito
 printf '%s\n' "$out"
 says 11 'Fix: context deadline exceeded on http://127.0.0.1:9266/metrics (its last scrape that worked took '
 says 11 " s): the node's per-peer metrics grow from its start and reset at the next celestia-appd restart; "
-if grep -E '^FAIL +11 ' <<<"$out" | grep -qF 'the port does not answer'; then
-  echo "check 11 calls a port closed whose last scrape that worked took more than 5 s"
+if grep -E '^FAIL +11 ' <<<"$out" | grep -qF 'nothing at that address answered'; then
+  echo "check 11 calls an address silent whose last scrape that worked took more than 5 s"
   exit 1
 fi
 # With the setting back at its default, only root may listen on those ports.
