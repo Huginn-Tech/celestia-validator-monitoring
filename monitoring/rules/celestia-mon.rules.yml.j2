@@ -143,6 +143,13 @@
 {% set host_unreached = '(max by (host) (' ~ reach ~ ') == 0 unless on (host) (' ~ over ~ '))' %}
 {% set none_reached = '(max(' ~ reach ~ ') == 0 unless on () (' ~ over ~ '))' %}
 {% set some_reached = '(max(' ~ reach ~ ') == 1 or (' ~ over ~ '))' %}
+{# The page "No Celestia host answers" needs a host that answered: one of these targets read in the
+   last day, so the link or the hosts went away, also across a restart of Prometheus; or the page
+   fires already (its own ALERTS series), so it holds past the day. A monitor installed before any
+   Celestia host answers it has neither, and nothing pages. Unlike had() below, there is no third
+   way: every host answering now is the opposite of what this page reports. #}
+{% set reach_had = '(count(max_over_time(' ~ reach ~ '[1d]) == 1)'
+   ~ ' or max(ALERTS{alertname="MonitorCannotReach",alertstate="firing",severity="page"}))' %}
 {# ServiceDown per unit: (key, its names, hosts it must be loaded on). A Fibre unit may be a stopped
    standby, which systemd drops from its list once it is also disabled, so Fibre has only the
    crash loop rule; FibreDown covers "no Fibre runs". #}
@@ -179,6 +186,21 @@
    answer and the metric was not read in the last day, as on a new install before the nodes' metrics
    are on: ServiceDown or MonitorCannotReach reports that endpoint as a message, and nothing pages. #}
 {% macro had(metric, alert) %}(count(count_over_time({{ metric }}{job="celestia-app"}[1d])) or max(ALERTS{alertname="{{ alert }}",alertstate="firing"}) or min(up{job="celestia-app"}) == 1){% endmacro %}
+{# FibreDown's unit check, which reports that no Fibre unit is active, the same way: Prometheus saw a
+   Fibre run in the last day (a Fibre unit active, an answer to the health check, or Fibre's
+   metrics), so one ran and stopped; or the page fires already (the ALERTS series of this check,
+   which has no check label); or every Fibre host's node_exporter answers and reads systemd now, so
+   no unread host can hold a running Fibre, and a missing unit is one Prometheus reads. Without them
+   a Fibre host's node_exporter does not answer, or cannot read systemd, and no Fibre ran in the last
+   day, as on a new install before the Fibre box is read: MonitorCannotReach or ServiceDown reports
+   that host as a message, and nothing pages. #}
+{% set fibre_hosts_are = one_of(fibres | sort) %}
+{% set fibre_had = '(count(max_over_time(node_systemd_unit_state{name' ~ fibre_is ~ ',state="active"}[1d]) == 1)'
+   ~ ' or count(max_over_time(probe_grpc_healthcheck_response{job="fibre_health",serving_status=~"SERVING|NOT_SERVING"}[1d]) == 1)'
+   ~ ' or count(count_over_time(fibre_server_upload_shard_budget_bytes[1d]))'
+   ~ ' or max(ALERTS{alertname="FibreDown",alertstate="firing",check=""})'
+   ~ ' or min(up{job="node",host' ~ fibre_hosts_are ~ '}) == 1'
+   ~ ' unless on () min(node_scrape_collector_success{job="node",host' ~ fibre_hosts_are ~ ',collector="systemd"}) == 0)' %}
 {% set docs = 'https://github.com/Huginn-Tech/celestia-validator-monitoring/blob/main/docs/alerts.md' %}
 groups:
   - name: celestia_mon
@@ -392,9 +414,12 @@ groups:
       # centre's network), or every host is down. Its 3 minutes match NodeNotAdvancing's, whose
       # "no height" branch, like FibreDown's unit branch, needs a target that answers, so the two
       # never page for one cause; this page stands in for the per-host messages too.
+      # It pages only after a host answered (reach_had above): one read in the last day, or this page
+      # firing already. Until then the per-host messages give way to it as well, so nothing is sent.
       - alert: MonitorCannotReach
         expr: >-
           {{ none_reached }}
+          and on () {{ reach_had }}
         for: 3m
         labels:
           severity: page
@@ -640,6 +665,8 @@ groups:
       # running Fibre (the unless). A unit that holds active over a minute at a time but exits before
       # Fibre is ever ready counts as running, and each restart starts not_ready's 10 minutes again:
       # only ServiceDown's crash loop message reports it.
+      # It pages only for a Fibre that was there (fibre_had above): one seen running in the last day,
+      # this page firing already, or every Fibre host's node_exporter answering and reading systemd.
       # The branches after it look at the endpoint from outside, through Tensile, when it is set up.
 {% if mon_only %}
       # While no target on a Celestia host answers, MonitorCannotReach pages instead.
@@ -647,6 +674,7 @@ groups:
       - alert: FibreDown
         expr: >-
           (count(min_over_time(node_systemd_unit_state{name{{ fibre_is }},state="active"}[1m]) == 1) or vector(0)) == 0
+          and on () {{ fibre_had }}
 {% if mon_only %}
           and on () {{ some_reached }}
 {% endif %}
