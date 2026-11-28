@@ -945,6 +945,8 @@ jobs:
   # A silence on a label a rule sets counts as naming it. The closed job then gives way to static
   # files behind the stand-in: failed heartbeats (FAIL 22, the exit code 1), and celestia-mon-tensile
   # down, up with nothing read, with no endpoint registered and with one but no check (check 12).
+  # Last, check 11 on a celestia-app scrape over its sample limit, and on one that runs out of its
+  # time against tools/ci/slow_stub.py: a target that never answered, and one that answered slowly.
   doctor-monitor:
     runs-on: ubuntu-24.04
     timeout-minutes: 15

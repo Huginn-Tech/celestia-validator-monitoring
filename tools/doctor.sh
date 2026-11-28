@@ -2407,14 +2407,16 @@ target_fix() { # scrape job -> what to check when its target is down
 PROM_OK=0
 check_stack() {
   local name="monitor stack" prom=${C[prometheus_url]%/} am=${C[alertmanager_url]%/} code end total t
-  local job n l why refused=0 other=0 timed=0
+  local job n l why refused=0 other=0 timed=0 u d hp
   # What a scrape near or over its sample limit, and a celestia-app scrape near or over its time, come from.
   # The listed command leaves out the series with a peer_id label, which the celestia-app job drops
   # before Prometheus counts the scrape.
   local largest="\"curl -s <url> | grep -v -e '^#' -e 'peer_id=' | cut -d'{' -f1 | sort | uniq -c | sort -rn | head\" from this host lists the metrics with the most series: report them in an issue of this package, whose scrape jobs set the limits"
   local grown="the node's per-peer metrics grow from its start and reset at the next celestia-appd restart; above 10 s the scrape fails and ServiceDown fires"
-  local -a fixes=() near=() over=() notes=()
-  local -A seen=()
+  # What a scrape that ran out of its time most often comes from.
+  local silent="the port does not answer from this host: the box is not installed yet, the metrics there are off or bound to another address, or a firewall is between"
+  local -a fixes=() near=() over=() notes=() timedout=() slowed=()
+  local -A seen=() lastgood=()
   if ! has_role monitor; then report SKIP 11 "$name" "not the monitor host"; return; fi
   # Prometheus answers 503 until it has loaded its data, as it does right after
   # an install; the first scrape of each target follows within one interval.
@@ -2460,10 +2462,11 @@ check_stack() {
   if ((total == 0)); then
     report FAIL 11 "$name" "Prometheus at $prom has no scrape targets. Fix: re-run install.sh on this host, then read \"journalctl -u celestia-mon-prometheus -n 100\""
   elif ((${#TARGETS_DOWN[@]} > 0)); then
-    # A down target means its collector or exporter is broken, so every metric it serves is missing;
-    # one with "limit exceeded" answers, and Prometheus refuses its scrape: for its number of samples
-    # ("sample limit exceeded"), or for another limit of its job, such as the labels of one sample
-    # ("label_limit exceeded (...)"), where the error names what went over.
+    # Every metric a down target serves is missing. One with "limit exceeded" answers, and Prometheus
+    # refuses its scrape: for its number of samples ("sample limit exceeded"), or for another limit
+    # of its job, such as the labels of one sample ("label_limit exceeded (...)"), where the error
+    # names what went over. The others did not answer: a box not installed yet, a service that is
+    # off or broken, or a firewall.
     for t in "${TARGETS_DOWN[@]}"; do
       if [[ $t == *"sample limit exceeded"* ]]; then
         refused=$((refused + 1))
@@ -2473,19 +2476,40 @@ check_stack() {
         other=$((other + 1))
         continue
       fi
-      if [[ $t == "celestia-app "*"(context deadline exceeded)" ]]; then timed=1; fi
+      if [[ $t == *"(context deadline exceeded)" ]]; then
+        timed=$((timed + 1))
+        if [[ $t == "celestia-app "* ]]; then
+          u=${t#celestia-app }
+          timedout+=("${u%% *}")
+        fi
+      fi
       t=${t%% *}
       if [[ -z ${seen[$t]+set} ]]; then
         seen[$t]=1
         fixes+=("$(target_fix "$t")")
       fi
     done
+    # A scrape that ran out of its time (10 s) reads the same in Prometheus for a port that does not
+    # answer and for a metrics page that takes too long, and the first is far more common. So the
+    # node's per-peer metrics are named only for a celestia-app target whose last scrape that worked,
+    # in the last day, already took over 5 s (as TARGETS_SLOW): instance and seconds of each.
+    if ((${#timedout[@]} > 0)); then
+      while read -r hp d; do
+        if [[ -n $hp && -n $d ]]; then lastgood[$hp]=$d; fi
+      done < <(prom_vector 'last_over_time((scrape_duration_seconds{job="celestia-app"} and on (job, instance) up{job="celestia-app"} == 1)[1d:]) > 5' instance)
+      for u in "${timedout[@]}"; do
+        hp=$(url_hostport "$u")
+        d=""
+        if [[ -n $hp ]]; then d=${lastgood[$hp]:-}; fi
+        if [[ -n $d ]]; then slowed+=("$u (its last scrape that worked took $(awk -v s="$d" 'BEGIN { printf "%.1f", s }') s)"); fi
+      done
+    fi
     if ((refused + other == 0)); then
-      why="Their collector or exporter is broken, so the metrics they serve are missing."
+      why="Their last scrape failed, so the metrics they serve are missing."
     elif ((refused + other == ${#TARGETS_DOWN[@]})); then
       why="They answer, but Prometheus refuses a scrape over its job's limit, so the metrics they serve are missing."
     else
-      why="Those with \"limit exceeded\" answer, but Prometheus refuses a scrape over its job's limit; the collector or exporter of the others is broken. The metrics they serve are missing."
+      why="Those with \"limit exceeded\" answer, but Prometheus refuses a scrape over its job's limit; the last scrape of the others failed. The metrics they serve are missing."
     fi
     t=""
     if ((refused > 0)); then
@@ -2496,7 +2520,11 @@ check_stack() {
     if ((other > 0)); then
       t+="${t:+; }another limit exceeded: the error names what went over, such as the labels of one sample (celestia_mon_prometheus_label_limit); report the error in an issue of this package, whose scrape jobs set the limits"
     fi
-    if ((timed)); then t+="${t:+; }context deadline exceeded on celestia-app: $grown"; fi
+    if ((${#slowed[@]} > 0)); then t+="${t:+; }context deadline exceeded on $(join "${slowed[@]}"): $grown"; fi
+    if ((timed > ${#slowed[@]})); then
+      if ((${#slowed[@]} > 0)); then u=" on the others"; else u=""; fi
+      t+="${t:+; }context deadline exceeded$u: $silent"
+    fi
     if ((${#fixes[@]} > 0)); then
       t+="${t:+; }$(printf '%s; ' "${fixes[@]}")\"curl -s <url> | head\" must answer from this host, so also check the private network and any firewall between the hosts"
     fi
