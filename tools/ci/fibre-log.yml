@@ -1,0 +1,9 @@
+# A Fibre unit that writes its output to a file, in CI: a second inventory on top of the mainnet
+# example (ansible-playbook -i ansible/inventory/example-mainnet -i tools/ci/fibre-log.yml). fibre-1's
+# Fibre unit logs to /var/log/fibre/fibre.log (StandardOutput=append: in its unit file), where
+# journalctl shows nothing; val-1's standby logs to the journal. The rules job tests the rules
+# rendered from it (monitoring/rules/tests/fibre-log).
+all:
+  hosts:
+    fibre-1:
+      celestia_mon_fibre_log: /var/log/fibre/fibre.log

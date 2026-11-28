@@ -71,6 +71,7 @@ declare -A C=(
   [fibre_otel_endpoint]="http://127.0.0.1:9915"
   [fibre_hosts]=""
   [fibre_units]=""
+  [fibre_logs]=""
   [node_hosts]=""
   [node_addresses]=""
   [fibre_addresses]=""
@@ -143,6 +144,10 @@ when --config names it.
                          host, on the monitor: checks 13, 19 and 24 read each
                          host under its own name (default: none, each host
                          under fibre_unit)
+  fibre_logs             comma-separated NAME=file, the file the Fibre unit of
+                         a Fibre host writes its output to instead of the
+                         journal (celestia_mon_fibre_log), on the monitor:
+                         checks 19 and 24 name it (default: none)
   node_hosts             comma-separated inventory names of the celestia-appd
                          nodes (validator and backup nodes), on the monitor
                          (default: the celestia-app targets)
@@ -291,6 +296,26 @@ url_port() { # URL -> its port, empty when it names none
 
 unit_prop() { systemctl show -p "$2" --value "$1" 2>/dev/null; }
 unit_loaded() { [[ $(unit_prop "$1" LoadState) == loaded ]]; }
+# unit -> the file its output goes to instead of the journal, empty for the journal: the last
+# StandardOutput= of its unit file and drop-ins where that is append:, file: or truncate: with a
+# path, else such a StandardError=. "journalctl -u" shows nothing of what the unit writes there.
+unit_log_file() {
+  systemctl cat "$1" 2>/dev/null | awk '
+    /^[ \t]*StandardOutput[ \t]*=/ { o = $0 }
+    /^[ \t]*StandardError[ \t]*=/ { e = $0 }
+    END {
+      n = split(o "\n" e, v, "\n")
+      for (i = 1; i <= n; i++) {
+        sub(/^[^=]*=[ \t]*/, "", v[i])
+        sub(/[ \t]+$/, "", v[i])
+        if (v[i] ~ /^(append|file|truncate):\//) {
+          sub(/^[a-z]+:/, "", v[i])
+          print v[i]
+          exit
+        }
+      }
+    }'
+}
 unit_argv() { unit_prop "$1" ExecStart | sed -n 's/^.*argv\[]=\(.*\) ; ignore_errors=.*$/\1/p' | head -n 1; }
 unit_path() { unit_prop "$1" ExecStart | sed -n 's/^{ path=\([^ ;]*\) ;.*$/\1/p' | head -n 1; }
 unit_home() { # unit -> home directory of its User= (root when unset) from /etc/passwd
@@ -1513,13 +1538,16 @@ signer_insecure_on() { # argv, config file -> true when it is on
 # stopped standby: an inactive unit with a closed port is then expected, and the
 # monitor (check 19) tells which host is active.
 check_fibre_service() {
-  local name="fibre service" unit=${C[fibre_unit]} state port=${C[fibre_port]} argv addr="" cfg note="" l="" closed boot off
+  local name="fibre service" unit=${C[fibre_unit]} state port=${C[fibre_port]} argv addr="" cfg note="" l="" closed boot off logcmd
   if fibre_skip 6 "$name"; then return; fi
   if ! unit_loaded "$unit"; then
     report FAIL 6 "$name" "$unit.service not found. Fix: set celestia_mon_units.fibre (or --fibre-unit) to the name of Fibre's systemd unit"
     return
   fi
   state=$(unit_prop "$unit" ActiveState)
+  # Where the fixes below read Fibre's log: the journal, or the file the unit writes its output to.
+  logcmd=$(unit_log_file "$unit")
+  if [[ -n $logcmd ]]; then logcmd="tail -n 100 $logcmd"; else logcmd="journalctl -u $unit -n 100"; fi
   # Fibre listens on --server-listen-address, else server_listen_address in
   # <home>/config/server_config.toml, else 0.0.0.0:7980.
   if [[ -z $port ]]; then
@@ -1549,16 +1577,16 @@ check_fibre_service() {
         if [[ $boot == *-runtime ]]; then off="systemctl disable --runtime $unit"; fi
         report WARN 6 "$name" "standby: $unit.service is $state, but its unit file is $boot, so a reboot of this host starts it next to the active Fibre; two Fibre instances must never be live at the same time. Fix: \"$off\" (it neither starts nor stops the unit)"
       elif [[ $state == failed ]]; then
-        report WARN 6 "$name" "standby: $unit.service is failed, so it last stopped with an error. Fix: read \"journalctl -u $unit -n 100\" so it starts cleanly when promoted, then \"systemctl reset-failed $unit\" (which does not start it)"
+        report WARN 6 "$name" "standby: $unit.service is failed, so it last stopped with an error. Fix: read \"$logcmd\" so it starts cleanly when promoted, then \"systemctl reset-failed $unit\" (which does not start it)"
       else
         closed="its listen port is unknown (pass --fibre-port)"
         if [[ $port =~ ^[0-9]+$ ]]; then closed="port $port is closed$note"; fi
         report OK 6 "$name" "standby: $unit.service is inactive and $closed, as expected while another Fibre host is active (check 19 on the monitor shows which)"
       fi
     elif fibre_standby_layout; then
-      report FAIL 6 "$name" "$unit.service is $state. Fix: read \"journalctl -u $unit -n 100\"; check 19 on the monitor shows whether another Fibre host is active before you start or stop Fibre here"
+      report FAIL 6 "$name" "$unit.service is $state. Fix: read \"$logcmd\"; check 19 on the monitor shows whether another Fibre host is active before you start or stop Fibre here"
     else
-      report FAIL 6 "$name" "$unit.service is $state. Fix: read \"journalctl -u $unit -n 100\", then \"systemctl start $unit\" (on a standby Fibre host, list every Fibre host in fibre_hosts so a stopped unit counts as the standby)"
+      report FAIL 6 "$name" "$unit.service is $state. Fix: read \"$logcmd\", then \"systemctl start $unit\" (on a standby Fibre host, list every Fibre host in fibre_hosts so a stopped unit counts as the standby)"
     fi
     return
   fi
@@ -1567,7 +1595,7 @@ check_fibre_service() {
     return
   fi
   if [[ -z $l ]]; then
-    report FAIL 6 "$name" "$unit.service is active but nothing listens on port $port$note. Fix: read \"journalctl -u $unit -n 100\", then restart Fibre (\"systemctl restart $unit\") at a moment you choose"
+    report FAIL 6 "$name" "$unit.service is active but nothing listens on port $port$note. Fix: read \"$logcmd\", then restart Fibre (\"systemctl restart $unit\") at a moment you choose"
     return
   fi
   report OK 6 "$name" "$unit.service active, listening on ${l//$'\n'/, }"
@@ -2812,6 +2840,17 @@ fibre_unit_word() { # hosts -> their one Fibre unit, for a command in a fix, or 
   done
   printf '%s' "${one:-${C[fibre_unit]}}"
 }
+fibre_log_of() { # inventory host -> the file its Fibre unit writes its output to, empty for the journal
+  local n f
+  while read -r n f; do
+    if [[ $n == "$1" ]]; then
+      printf '%s' "$f"
+      return
+    fi
+  done < <(addr_pairs "${C[fibre_logs]}")
+  # This host's own unit can be read here, whatever the inventory says.
+  if [[ -n $1 && $1 == "${C[inventory_host]}" ]]; then unit_log_file "$(fibre_unit_of "$1")"; fi
+}
 fibre_unit_names() { # hosts -> "unit.service", or "host: unit.service" for each where their names differ
   local h w out=""
   w=$(fibre_unit_word "$@")
@@ -2966,7 +3005,7 @@ check_node_lag() {
 # must be. None active is what the FibreDown alert pages for; two break the
 # active-passive rule (two Fibre instances must never be live at the same time).
 check_fibre_active() {
-  local name="fibre active" unit h extra=""
+  local name="fibre active" unit h extra="" log=""
   local -a hosts=() on=() off=() unknown=()
   if ! has_role monitor; then report SKIP 19 "$name" "not the monitor host"; return; fi
   if ! fibre_on; then report SKIP 19 "$name" "Fibre is disabled"; return; fi
@@ -2990,7 +3029,11 @@ check_fibre_active() {
     report FAIL 19 "$name" "cannot tell which Fibre host is active${extra}. Fix: apply check 11's fix for those node_exporter targets"
   elif ((${#on[@]} == 0)); then
     unit=$(fibre_unit_word "${hosts[@]}")
-    report FAIL 19 "$name" "no Fibre unit ($(fibre_unit_names "${hosts[@]}")) is active on any Fibre host${extra}; the FibreDown alert pages after 10 minutes. Fix: start Fibre on one Fibre host (read \"journalctl -u $unit -n 100\" there, then \"systemctl start $unit\"), and if x/valaddr registers another host, point it at the one you started: $(set_host_fix "<its public host:port>") (check 5 on the validator shows the registration)"
+    # Where a Fibre host's unit writes its output to a file, the journal has nothing of it.
+    for h in "${hosts[@]}"; do
+      if [[ -n $h && -n $(fibre_log_of "$h") ]]; then log="the file that host's Fibre unit writes its output to, else "; fi
+    done
+    report FAIL 19 "$name" "no Fibre unit ($(fibre_unit_names "${hosts[@]}")) is active on any Fibre host${extra}; the FibreDown alert pages after 10 minutes. Fix: start Fibre on one Fibre host (read $log\"journalctl -u $unit -n 100\" there, then \"systemctl start $unit\"), and if x/valaddr registers another host, point it at the one you started: $(set_host_fix "<its public host:port>") (check 5 on the validator shows the registration)"
   elif ((${#on[@]} > 1)); then
     unit=$(fibre_unit_word "${on[@]}")
     report WARN 19 "$name" "Fibre is active on $(join "${on[@]}") ($(fibre_unit_names "${on[@]}"))${extra}: two Fibre instances must never be live at the same time. Fix: stop Fibre (\"systemctl stop $unit\") on every host but the one x/valaddr registers (check 5 on the validator shows it)"
@@ -3477,7 +3520,11 @@ check_fibre_ready() {
   detail=${detail%; }
   if ((${#notready[@]} > 0)); then
     fix=""
-    for h in "${nr[@]}"; do fix+="${fix:+; }on $h, \"journalctl -u $(fibre_unit_of "$h") | grep 'health check failed' | tail -n 5\""; done
+    for h in "${nr[@]}"; do
+      why=$(fibre_log_of "$h")
+      if [[ -n $why ]]; then why="grep 'health check failed' $why"; else why="journalctl -u $(fibre_unit_of "$h") | grep 'health check failed'"; fi
+      fix+="${fix:+; }on $h, \"$why | tail -n 5\""
+    done
     report FAIL 24 "$name" "$detail. Fix: $fix names the failing check (app, fibre_module, signer, validator, registration or store) and what to do about it; Fibre turns Ready again by itself once that check passes"
   elif ((${#noans[@]} + ${#notrep[@]} > 0)); then
     fix=""
@@ -3582,7 +3629,7 @@ mount_of() { # path -> the mount point that holds it (of its nearest existing pa
 
 survey() {
   local me appd fibre tmkms also cfg="" app="" laddr="" power role="" why="" prom mladdr mhost mport=26660 ns bind g
-  local fargv fhome fcfg fstate="" fapply fport="" fmount="" aaddr="" ah aport saddr="" stls="without mTLS" otel want
+  local fargv fhome fcfg fstate="" fapply fport="" fmount="" flog aaddr="" ah aport saddr="" stls="without mTLS" otel want
   local ip note kind ifc single=false m mon rc n f v where sfiles=0 sread=true mfix
   local -a cands=() mounts=() groups=() steps=() entry=() others=()
   SURVEY_UNITS=$(survey_units)
@@ -3711,6 +3758,8 @@ survey() {
     entry+=("      celestia_mon_fibre_mount: ${fmount:-<mount point of $fhome>}"
       "      celestia_mon_fibre_public_endpoint: \"<public host or IP>:${fport:-7980}\"  # what valaddr set-host registers while this box's Fibre is the active one")
     if [[ -n $fport && $fport != 7980 ]]; then entry+=("      celestia_mon_fibre_port: $fport"); fi
+    flog=$(unit_log_file "$fibre")
+    if [[ -n $flog ]]; then entry+=("      celestia_mon_fibre_log: $flog  # $fibre.service writes its output there, not to the journal: the alerts name this file"); fi
   fi
   if [[ -n $appd && -r $cfg ]]; then
     mladdr=$(toml_get "$cfg" instrumentation prometheus_listen_addr)

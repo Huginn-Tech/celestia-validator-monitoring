@@ -211,6 +211,9 @@ celestia_mon_memory:
 #   celestia_mon_fibre_public_endpoint  host:port that valaddr set-host registers while this host's
 #                                       Fibre is the active one (fibre hosts)
 #   celestia_mon_fibre_port             Fibre's own port on that host, when it is not 7980 (fibre hosts)
+#   celestia_mon_fibre_log              the file that host's Fibre unit writes its output to, when it
+#                                       is not the journal (StandardOutput=append:<file>): the alerts
+#                                       and doctor then name that file (fibre hosts)
 #   celestia_mon_kms_scrape             install node_exporter on a kms host (default false)
 #   celestia_mon_firewall_sources       optional list of addresses ufw lets reach this host's scraped
 #                                       ports, when ufw is active (default: the monitor's

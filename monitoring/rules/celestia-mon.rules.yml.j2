@@ -70,6 +70,17 @@
 {% endfor %}
 {% set fibre_each = ns_f.each | join(', ') %}
 {% set fibre_pick = fibre if fibre_one else ns_f.pick ~ '{{ end }}' %}
+{# Where to read Fibre's log on the host of an alert: the journal of its unit, or the file that unit
+   writes its output to, which a Fibre host names in celestia_mon_fibre_log (StandardOutput=append:
+   and the like, where journalctl shows nothing). fibre_read(pat) is the start of the sentence, for
+   the lines with pat where one is given; with no such file on any Fibre host it is the journalctl
+   text over fibre_pick, and else each host's own, by the alert's host where they differ. #}
+{% set ns_l = namespace(found=false) %}
+{% for h in fibres if hostvars[h].celestia_mon_fibre_log | default('') %}
+{%   set ns_l.found = true %}
+{% endfor %}
+{% macro fibre_read_on(h, pat) %}{% set f = hostvars[h].celestia_mon_fibre_log | default('') %}{{ (("Run grep '" ~ pat ~ "' " ~ f) if pat else ('Read ' ~ f)) if f else ('Run journalctl -u ' ~ unit(h, 'fibre') ~ '.service' ~ ((" | grep '" ~ pat ~ "'") if pat else '')) }}{% endmacro %}
+{% macro fibre_read(pat) %}{% if not ns_l.found %}Run journalctl -u {{ fibre_pick }}{{ (" | grep '" ~ pat ~ "'") if pat else '' }}{% else %}{% set ns_r = namespace(each=[], pick='') %}{% for h in fibres | sort %}{% set p = fibre_read_on(h, pat) | string %}{% set ns_r.each = ns_r.each + [p] %}{% set ns_r.pick = ns_r.pick ~ ('{{ if eq $labels.host `' ~ h ~ '` }}' if loop.first else '{{ else if eq $labels.host `' ~ h ~ '` }}' if not loop.last else '{{ else }}') ~ p %}{% endfor %}{% set ns_r.pick = ns_r.pick ~ '{{ end }}' %}{{ ns_r.each[0] if ns_r.each | unique | list | length == 1 else ns_r.pick }}{% endif %}{% endmacro %}
 {% set tensile_on = fibre_on and celestia_mon_tensile.validator | default('') | length > 0 %}
 {% set signal_on = celestia_mon_signal | default({}, true) | length > 0 %}
 {# The upgrade rules read the last value of each celestia-mon-signal metric in the past 7 days, as
@@ -756,7 +767,7 @@ groups:
           reason: not_served
         annotations:
           summary: "Fibre did not return rows of a blob the validator signed for."
-          description: "{% raw %}{{ with query `max(celestia_mon_fibre_obligations_24h{outcome='broken'})` }}{{ . | first | value | printf `%.0f` }} failed reads in Tensile's last 24 hours. {{ end }}{% endraw %}Run journalctl -u {{ fibre_pick }} | grep 'failed to retrieve blob shard' on {% raw %}{{ $labels.host }}{% endraw %}."
+          description: "{% raw %}{{ with query `max(celestia_mon_fibre_obligations_24h{outcome='broken'})` }}{{ . | first | value | printf `%.0f` }} failed reads in Tensile's last 24 hours. {{ end }}{% endraw %}{{ fibre_read('failed to retrieve blob shard') }} on {% raw %}{{ $labels.host }}{% endraw %}."
           runbook: "{{ docs }}#fibrenotserving"
 {% endif %}
       # No upload is accepted, and the uploads that pass their checks fail on this side: every
@@ -787,7 +798,7 @@ groups:
           reason: uploads_failing
         annotations:
           summary: "Every upload has failed for 15 minutes."
-          description: "Run journalctl -u {{ fibre_pick }} on {% raw %}{{ $labels.host }}{% endraw %} and check Storage budget used on the dashboard."
+          description: "{{ fibre_read('') }} on {% raw %}{{ $labels.host }}{% endraw %} and check Storage budget used on the dashboard."
           runbook: "{{ docs }}#fibrenotserving"
       # Not ready: Fibre's own gRPC health check (service "") answers NOT_SERVING. Fibre answers
       # SERVING only while six checks pass, run every 10 seconds by default (celestia-app v10.5.0
@@ -803,7 +814,7 @@ groups:
       # 12) and a stopped standby does not answer (14, every serving_status 0): neither matches. The
       # page follows at 10 minutes, FibreDown's delay. ValidatorNotSigning holds both back
       # (Alertmanager): a validator out of the active set or a dead signer is one cause.
-{% set not_ready_text = "Uploads may fail. Run journalctl -u " ~ fibre_pick ~ " | grep 'health check failed' on {{ $labels.host }}." %}
+{% set not_ready_text = "Uploads may fail. " ~ fibre_read('health check failed') ~ " on {{ $labels.host }}." %}
       - alert: FibreNotServing
         expr: max by (host) (probe_grpc_healthcheck_response{job="fibre_health",serving_status="NOT_SERVING"}) == 1
         for: 3m

@@ -50,7 +50,9 @@ sudo mkdir -p "$fh/config"
 printf '%s\n' 'server_listen_address = "0.0.0.0:7981"' 'app_grpc_address = "10.255.2.5:9090"' \
   'signer_grpc_address = "10.255.2.1:26669"' 'signer_grpc_ca_file = "ca.crt"' 'signer_grpc_cert_file = "c.crt"' \
   'signer_grpc_key_file = "c.key"' | sudo tee "$fh/config/server_config.toml" >/dev/null
-unit ci-fibre "ExecStart=$bin/fibre start --home $fh"
+# This Fibre unit writes its output to a file, as StandardOutput=append: does: the entry names it.
+unit ci-fibre "ExecStart=$bin/fibre start --home $fh" "StandardOutput=append:$RUNNER_TEMP/ci-fibre.log" \
+  "StandardError=append:$RUNNER_TEMP/ci-fibre.log"
 survey
 echo "::endgroup::"
 grep -Eq '^Groups: fibre \(and monitor, when the monitor runs on this box too\)$' <<<"$out"
@@ -65,6 +67,7 @@ test -n "$ip"
 has "      celestia_mon_fibre_mount: $fh"
 has '      celestia_mon_fibre_public_endpoint: "<public host or IP>:7981"'
 has '      celestia_mon_fibre_port: 7981'
+has "      celestia_mon_fibre_log: $RUNNER_TEMP/ci-fibre.log  # ci-fibre.service writes its output there, not to the journal"
 has '      celestia_mon_units: {appd: celestia-appd, fibre: ci-fibre, tmkms: tmkms}  # the whole map'
 has '      # Fibre reads the chain at 10.255.2.5:9090 (another box) and signs through 10.255.2.1:26669 (mTLS)'
 has 'Fibre sends no metrics yet: add "--otel-endpoint http://127.0.0.1:9915" to ExecStart in ci-fibre.service'
@@ -102,7 +105,8 @@ has '      celestia_mon_node_metrics_port: 26661'
 has '      celestia_mon_units: {appd: ci-node, fibre: ci-fibre, tmkms: tmkms}'
 has "The node's metrics listen on every interface (prometheus_listen_addr = \":26661\"): set it to \"127.0.0.1:26661\""
 has 'Fibre signs through 127.0.0.1:26669 without mTLS'
-for no in 'Fibre sends no metrics' 'Fibre reads the node on this box at' 'celestia_mon_fibre_port' 'Only if a Fibre on another box'; do
+for no in 'Fibre sends no metrics' 'Fibre reads the node on this box at' 'celestia_mon_fibre_port' 'celestia_mon_fibre_log' \
+          'Only if a Fibre on another box'; do
   if grep -qF -- "$no" <<<"$out"; then echo "the survey says, where it should not: $no"; exit 1; fi
 done
 # The node's app gRPC on its private address only: the Fibre that reads loopback must follow it.

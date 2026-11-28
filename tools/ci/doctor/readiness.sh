@@ -141,14 +141,20 @@ for want in 'standby (Fibre unit not active, port closed): fibre-e.' \
             "Fix: on fibre-b, \"journalctl -u fibre-b | grep 'health check failed' | tail -n 5\""; do
   grep -qF -- "$want" <<<"$line" || { echo "check 24 does not say: $want"; exit 1; }
 done
+# fibre-b's unit writes its output to a file (fibre_logs, from that host's celestia_mon_fibre_log),
+# where journalctl shows nothing: check 24 names the file, and check 19 below says a host may have one.
+logs=(--fibre-logs "fibre-b=/var/log/fibre/fibre.log")
+run bash "$GITHUB_WORKSPACE/tools/doctor.sh" "${own[@]}" "${logs[@]}"
+says 24 "Fix: on fibre-b, \"grep 'health check failed' /var/log/fibre/fibre.log | tail -n 5\" names the failing check"
 # With every unit stopped, check 19 names each host's unit and leaves the command to that host's.
 for h in a b c d e; do
   printf 'node_systemd_unit_state{host="fibre-%s",name="fibre-%s.service",state="active"} 0\n' "$h" "$h"
 done >node/metrics.txt
 wait_for 'count(node_systemd_unit_state{name=~"fibre-.*",state="active"} == 0)' 5
-run bash "$GITHUB_WORKSPACE/tools/doctor.sh" "${own[@]}"
+run bash "$GITHUB_WORKSPACE/tools/doctor.sh" "${own[@]}" "${logs[@]}"
 grep -Eq '^FAIL +19 +fibre active +no Fibre unit \(fibre-a: fibre-a\.service, fibre-b: fibre-b\.service, ' <<<"$out"
 says 19 "then \"systemctl start <that host's Fibre unit>\""
+says 19 "(read the file that host's Fibre unit writes its output to, else \"journalctl -u <that host's Fibre unit> -n 100\" there, then "
 # Series through the collector: check 13 says they are there. Each scrape stamps them as new for the 5
 # minutes the collector keeps them, so their age says nothing of Fibre's last push.
 printf '%s\n' 'fibre_server_upload_shard_budget_bytes 1' 'fibre_server_upload_shard_occupancy_bytes 1' >node/otel.txt
