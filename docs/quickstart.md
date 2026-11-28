@@ -153,6 +153,8 @@ Some lines clear by themselves once the other boxes are installed and your steps
 
 Right after an install, `doctor` on the monitor can take up to a minute while Prometheus starts and scrapes each target once. Any metric check 12 lists as `WARN` needs a look.
 
+While a node's metrics have never been read, NodeNotAdvancing and ValidatorNotSigning do not page for the height or the signature they cannot see: ServiceDown or MonitorCannotReach reports that node's endpoint as a message ([alerts.md](alerts.md#nodenotadvancing)).
+
 ## 7. Open Grafana and test the alert paths
 
 **Grafana** listens on the monitor's 127.0.0.1. Open it through an SSH tunnel from your machine:

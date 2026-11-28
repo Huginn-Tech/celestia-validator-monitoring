@@ -388,7 +388,8 @@
 
     # Prometheus sends its alerts to Alertmanager with the API password. The Watchdog is not
     # waited for: it stops once a notification to the test receivers (a closed port) has failed,
-    # while the alerts of this node-less host (NodeNotAdvancing, ServiceDown) keep firing.
+    # while ServiceDown keeps firing on this node-less host. NodeNotAdvancing does not fire here:
+    # no height was ever read, and the node's metrics endpoint does not answer.
     - name: Wait for Prometheus's alerts to reach Alertmanager
       ansible.builtin.uri:
         url: "{{ celestia_mon_verify_alertmanager }}/api/v2/alerts"
@@ -401,7 +402,7 @@
       retries: 18
       delay: 10
       vars:
-        celestia_mon_verify_alertnames: [Watchdog, NodeNotAdvancing, ServiceDown]
+        celestia_mon_verify_alertnames: [Watchdog, ServiceDown]
 
     # The dead-man receiver's notifications carry receiver_name="deadman", so the rules can
     # tell its failures apart from the page and message receivers'.

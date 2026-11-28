@@ -160,6 +160,14 @@
 {% set missed = 'cometbft_consensus_validator_missed_blocks{job="celestia-app"}' %}
 {% set missed_before = 'last_over_time(' ~ missed ~ '[1h] offset 1m)' %}
 {% set missed_1h = 'sum_over_time((' ~ missed ~ ' - ' ~ missed_before ~ ' >= 0 or ' ~ missed ~ ' * 1 < ' ~ missed_before ~ ')[1h:1m])' %}
+{# A page that reports a metric no node shows (NodeNotAdvancing without a height, ValidatorNotSigning
+   without a last signed height) needs one of three: Prometheus read that metric in the last day, so
+   it was there and went away, also across a restart of Prometheus; or the page fires already (its
+   own ALERTS series), so it holds past the day while the metric stays away; or every node's metrics
+   endpoint answers now, so no unread node explains the gap. Without them a node's endpoint does not
+   answer and the metric was not read in the last day, as on a new install before the nodes' metrics
+   are on: ServiceDown or MonitorCannotReach reports that endpoint as a message, and nothing pages. #}
+{% macro had(metric, alert) %}(count(count_over_time({{ metric }}{job="celestia-app"}[1d])) or max(ALERTS{alertname="{{ alert }}",alertstate="firing"}) or min(up{job="celestia-app"}) == 1){% endmacro %}
 {% set docs = 'https://github.com/Huginn-Tech/celestia-validator-monitoring/blob/main/docs/alerts.md' %}
 groups:
   - name: celestia_mon
@@ -393,6 +401,8 @@ groups:
       # either way, so it needs two; a node that stopped is caught when its height leaves the window.
       # A node that waits for its signer commits a block every 5 minutes or slower, and each block
       # would resolve this page; keep_firing_for holds it through those blocks.
+      # Reading no height pages only for a height that was there (had() above): one read in the last
+      # day, this page firing already, or every node's metrics endpoint answering now.
 {% if mon_only %}
       # Reading no height counts only while a target on a Celestia host answers; while none does,
       # MonitorCannotReach pages instead.
@@ -402,6 +412,7 @@ groups:
           (changes(max(cometbft_consensus_height{job="celestia-app"})[2m:]) == 0
             and on () count_over_time(max(cometbft_consensus_height{job="celestia-app"})[2m:]) > 1)
           or sum(absent_over_time(cometbft_consensus_height{job="celestia-app"}[2m]))
+          and on () {{ had('cometbft_consensus_height', 'NodeNotAdvancing') }}
 {% if mon_only %}
           and on () {{ some_reached }}
 {% endif %}
@@ -491,11 +502,15 @@ groups:
       # so its last signed height cannot tell which node signs, and it commits a block only every few
       # minutes (docs/layouts.md#after-a-tmkms-repoint). The description never guesses: it names only
       # the nodes Prometheus cannot reach, which may still be signing unseen.
+      # No last signed height on any node counts as no signature only for one that was there (had()
+      # above): on a new install where a backup node is read before the validator's node, the node
+      # that signs is one Prometheus has not read yet.
       - alert: ValidatorNotSigning
         expr: >-
           max(cometbft_consensus_height{job="celestia-app"})
           - (max(cometbft_consensus_validator_last_signed_height{job="celestia-app"})
-          or max(cometbft_consensus_height{job="celestia-app"}) * 0) > {{ th.not_signing_blocks }}
+          or max(cometbft_consensus_height{job="celestia-app"}) * 0
+          and on () {{ had('cometbft_consensus_validator_last_signed_height', 'ValidatorNotSigning') }}) > {{ th.not_signing_blocks }}
           and on () changes(max(cometbft_consensus_height{job="celestia-app"})[5m:]) > 0
         for: 2m
         labels:
