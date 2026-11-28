@@ -103,8 +103,8 @@
 # A Fibre host's celestia_mon_fibre_log goes into the alert texts as it is, on the monitor, so every
 # host checks each one: an absolute path of plain characters, which stay as they are in the rules'
 # double-quoted YAML, the alert templates, doctor.conf and doctor's shell commands. An empty value
-# counts as unset, as the rules and doctor.conf read it. The match test is re.match, where $ lets a
-# trailing newline through: \Z ends the string (written \\Z, as the Jinja string unescapes it).
+# counts as unset, as the rules and doctor.conf read it. The pattern is celestia_mon_fibre_log_regex
+# (vars/main.yml).
 - name: Check the Fibre hosts' log files
   ansible.builtin.assert:
     that:
@@ -117,7 +117,7 @@
   vars:
     celestia_mon_fibre_log_odd: >-
       {{ groups.get('fibre', []) | map('extract', hostvars) | selectattr('celestia_mon_fibre_log', 'defined')
-         | selectattr('celestia_mon_fibre_log') | rejectattr('celestia_mon_fibre_log', 'match', '^/[A-Za-z0-9_.@+/-]+\\Z')
+         | selectattr('celestia_mon_fibre_log') | rejectattr('celestia_mon_fibre_log', 'match', celestia_mon_fibre_log_regex)
          | map(attribute='inventory_hostname') | list }}
 
 # celestia-mon-signal runs on the monitor host only; set anywhere else, the setting would be
