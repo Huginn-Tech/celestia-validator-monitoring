@@ -100,6 +100,26 @@
     quiet: true
   when: celestia_mon_host_managed | bool
 
+# A Fibre host's celestia_mon_fibre_log goes into the alert texts as it is, on the monitor, so every
+# host checks each one: an absolute path of plain characters, which stay as they are in the rules'
+# double-quoted YAML, the alert templates, doctor.conf and doctor's shell commands. An empty value
+# counts as unset, as the rules and doctor.conf read it. The pattern is celestia_mon_fibre_log_regex
+# (vars/main.yml).
+- name: Check the Fibre hosts' log files
+  ansible.builtin.assert:
+    that:
+      - celestia_mon_fibre_log_odd | length == 0
+    fail_msg: >-
+      celestia_mon_fibre_log of {{ celestia_mon_fibre_log_odd | join(', ') }} is not a plain absolute path: set it to the file
+      that host's Fibre unit writes its output to (StandardOutput=append:<file>), such as /var/log/fibre/fibre.log, with
+      any % specifier written out and letters, digits and / . _ @ + - only, or leave it out where Fibre logs to the journal.
+    quiet: true
+  vars:
+    celestia_mon_fibre_log_odd: >-
+      {{ groups.get('fibre', []) | map('extract', hostvars) | selectattr('celestia_mon_fibre_log', 'defined')
+         | selectattr('celestia_mon_fibre_log') | rejectattr('celestia_mon_fibre_log', 'match', celestia_mon_fibre_log_regex)
+         | map(attribute='inventory_hostname') | list }}
+
 # celestia-mon-signal runs on the monitor host only; set anywhere else, the setting would be
 # ignored and nothing would watch the validator's signal.
 - name: Check that upgrade signalling is set on the monitor host

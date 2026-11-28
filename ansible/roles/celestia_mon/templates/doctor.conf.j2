@@ -25,6 +25,11 @@
 {% for h in fibre_hosts %}
 {% set units.fibres = units.fibres + [h ~ '=' ~ ((hostvars[h].celestia_mon_units | default({'appd': 'celestia-appd', 'fibre': 'fibre', 'tmkms': 'tmkms'}))['fibre'] | default('fibre'))] %}
 {% endfor %}
+{# NAME=file of every Fibre host whose unit writes its output to a file (celestia_mon_fibre_log). #}
+{% set logs = namespace(fibres=[]) %}
+{% for h in fibre_hosts if hostvars[h].celestia_mon_fibre_log | default('') %}
+{% set logs.fibres = logs.fibres + [h ~ '=' ~ hostvars[h].celestia_mon_fibre_log] %}
+{% endfor %}
 roles={{ ['validator', 'backup_node', 'fibre', 'kms', 'monitor'] | select('in', group_names) | join(',') }}
 inventory_host={{ inventory_hostname }}
 signer={{ celestia_mon_signer }}
@@ -62,6 +67,8 @@ api_password_file={{ celestia_mon_api_password_file }}
 node_hosts={{ node_hosts | join(',') }}
 {# Checks 13, 19 and 24 read each Fibre host under its own unit name. #}
 fibre_units={{ units.fibres | join(',') }}
+{# Checks 19 and 24 name the file a Fibre host's unit logs to, where it is not the journal. #}
+fibre_logs={{ logs.fibres | join(',') }}
 {# Whether GovVoteMissing pages, as the rules have it (celestia_mon_gov_page). #}
 gov_page={{ 'true' if celestia_mon_gov_page | bool else 'false' }}
 {% endif %}

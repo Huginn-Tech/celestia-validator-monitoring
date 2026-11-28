@@ -104,6 +104,115 @@ tests:
         alertname: NodeNotAdvancing
         exp_alerts: []
 
+  # A new install before the node's metrics are turned on: the endpoint has never answered, so
+  # Prometheus has read no height, in the last day or ever, and nothing pages, not even as pending,
+  # however long it lasts (25 hours here). ServiceDown reports the endpoint after its 3 minutes.
+  - name: New install, the node's metrics still off; no NodeNotAdvancing, a ServiceDown message
+    interval: 1m
+    input_series:
+      - series: >-
+          up{job="celestia-app",instance="10.10.0.11:26660",host="node-1",role="validator"}
+        values: '0x1500'
+    promql_expr_test:
+      - expr: ALERTS{alertname="NodeNotAdvancing"}
+        eval_time: 10m
+        exp_samples: []
+      - expr: ALERTS{alertname="NodeNotAdvancing"}
+        eval_time: 25h
+        exp_samples: []
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: ServiceDown
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: ServiceDown
+        exp_alerts:
+          - exp_labels:
+              job: celestia-app
+              instance: 10.10.0.11:26660
+              host: node-1
+              role: validator
+              severity: message
+              unit: celestia_app
+            exp_annotations:
+              summary: "celestia-appd's metrics endpoint is unreachable."
+              runbook: "https://github.com/Huginn-Tech/celestia-validator-monitoring/blob/main/docs/alerts.md#servicedown"
+      - eval_time: 10m
+        alertname: NodeNotAdvancing
+        exp_alerts: []
+      - eval_time: 25h
+        alertname: NodeNotAdvancing
+        exp_alerts: []
+
+  # The endpoint answers from the start and serves no height. No unread node explains that and no
+  # ServiceDown reports it, so the page comes as it did: pending at 0m, firing at 1m.
+  - name: The node's metrics answer without a height; NodeNotAdvancing pages
+    interval: 1m
+    input_series:
+      - series: >-
+          up{job="celestia-app",instance="10.10.0.11:26660",host="node-1",role="validator"}
+        values: '1x10'
+    alert_rule_test:
+      - eval_time: 0m
+        alertname: NodeNotAdvancing
+        exp_alerts: []
+      - eval_time: 1m
+        alertname: NodeNotAdvancing
+        exp_alerts:
+          - exp_labels:
+              severity: page
+            exp_annotations:
+              summary: "Prometheus reads no node's height."
+              description: "Check celestia-appd and its metrics endpoint on each node."
+              runbook: "https://github.com/Huginn-Tech/celestia-validator-monitoring/blob/main/docs/alerts.md#nodenotadvancing"
+
+  # celestia-appd stops at 5m and stays down for more than a day. The page fires at 7m as above.
+  # The last height read is the one at 4m, which leaves the day's window at 24h4m: from then the
+  # page holds on its own ALERTS series, each evaluation reading the one before, so it is still
+  # firing at 25h with no height in the window. A rule test cannot stop Prometheus; one that was
+  # down for more than 5 minutes after those 24h4m starts again without the series, and the page
+  # is gone until a height is read again.
+  - name: celestia-appd down for more than a day; NodeNotAdvancing holds past the day
+    interval: 1m
+    input_series:
+      - series: >-
+          up{job="celestia-app",instance="10.10.0.11:26660",host="node-1",role="validator"}
+        values: '1x4 0x1500'
+      - series: >-
+          cometbft_consensus_height{chain_id="celestia",job="celestia-app",instance="10.10.0.11:26660",host="node-1",role="validator"}
+        values: '1000+10x4 stale'
+    promql_expr_test:
+      - expr: count(count_over_time(cometbft_consensus_height{job="celestia-app"}[1d]))
+        eval_time: 24h3m
+        exp_samples:
+          - labels: '{}'
+            value: 1
+      - expr: count(count_over_time(cometbft_consensus_height{job="celestia-app"}[1d]))
+        eval_time: 24h4m
+        exp_samples: []
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: NodeNotAdvancing
+        exp_alerts: []
+      - eval_time: 7m
+        alertname: NodeNotAdvancing
+        exp_alerts:
+          - exp_labels:
+              severity: page
+            exp_annotations:
+              summary: "Prometheus reads no node's height."
+              description: "Check celestia-appd and its metrics endpoint on each node."
+              runbook: "https://github.com/Huginn-Tech/celestia-validator-monitoring/blob/main/docs/alerts.md#nodenotadvancing"
+      - eval_time: 25h
+        alertname: NodeNotAdvancing
+        exp_alerts:
+          - exp_labels:
+              severity: page
+            exp_annotations:
+              summary: "Prometheus reads no node's height."
+              description: "Check celestia-appd and its metrics endpoint on each node."
+              runbook: "https://github.com/Huginn-Tech/celestia-validator-monitoring/blob/main/docs/alerts.md#nodenotadvancing"
+
   # The last own signature is at 5m (height 1049). From 6m the gap is above 10 blocks,
   # and after 2 more minutes the alert fires.
   - name: Jailed validator; the last signed height freezes while the chain moves
@@ -162,3 +271,29 @@ tests:
       - eval_time: 20m
         alertname: ValidatorNotSigning
         exp_alerts: []
+
+  # The node is read from the start and never shows a last signed height: a wrong key, or a
+  # validator out of the active set. Every node's endpoint answers, so no unread node can be the
+  # one that signs, and the page comes as it did: the chain is seen to move from 1m, and it fires
+  # 2 minutes later.
+  - name: A node that is read and has never signed; ValidatorNotSigning pages
+    interval: 1m
+    input_series:
+      - series: >-
+          up{job="celestia-app",instance="10.10.0.11:26660",host="node-1",role="validator"}
+        values: '1x10'
+      - series: >-
+          cometbft_consensus_height{chain_id="celestia",job="celestia-app",instance="10.10.0.11:26660",host="node-1",role="validator"}
+        values: '1000+10x10'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: ValidatorNotSigning
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: ValidatorNotSigning
+        exp_alerts:
+          - exp_labels:
+              severity: page
+            exp_annotations:
+              summary: "No signature seen for more than 10 blocks."
+              runbook: "https://github.com/Huginn-Tech/celestia-validator-monitoring/blob/main/docs/alerts.md#validatornotsigning"

@@ -411,6 +411,52 @@ printf '%s\n' "$out"
 grep -Eq '^FAIL +11 +monitor stack +1 of 2 scrape targets down: celestia-app http://127\.0\.0\.1:913/node\.txt \([^)]*limit exceeded[^)]*\)\. They answer, but Prometheus refuses ' <<<"$out" ||
   { echo "check 11 did not report the scrape Prometheus refused"; exit 1; }
 says 11 'Fix: sample limit exceeded (celestia-app 13 samples, limit 12): "curl -s <url> | grep -v -e '
+
+# Check 11 on a celestia-app scrape that runs out of its time (10 s here, as on an install, which
+# the line names from Prometheus's configuration).
+# tools/ci/slow_stub.py answers after the seconds in delay.txt. With 60 from the first scrape on, the
+# target has never answered: the line gives the plain causes and not the node's per-peer metrics.
+# With 6 the scrape works and takes long, a warning. With 60 again the last scrape that worked took
+# over 5 s, and only then the line names the per-peer metrics.
+delay() {
+  echo "$1" >delay.new
+  mv delay.new delay.txt
+}
+python3 "$GITHUB_WORKSPACE/tools/ci/slow_stub.py" 9266 delay.txt >/dev/null 2>&1 &
+curl -fsS --retry 30 --retry-connrefused --retry-delay 1 -o /dev/null http://127.0.0.1:9266/metrics
+delay 60
+scrape '  - job_name: celestia-app
+    scrape_interval: 10s
+    scrape_timeout: 10s
+    static_configs:
+      - targets: ["127.0.0.1:9266"]'
+wait_for 'up{job="celestia-app",instance="127.0.0.1:9266"} == 0'
+out=$(bash "$GITHUB_WORKSPACE/tools/doctor.sh" --config /dev/null --roles monitor 2>/dev/null) || true
+printf '%s\n' "$out"
+grep -Eq '^FAIL +11 +monitor stack +1 of 2 scrape targets down: celestia-app http://127\.0\.0\.1:9266/metrics \(context deadline exceeded\)\. Their last scrape failed, ' <<<"$out" ||
+  { echo "check 11 did not report the scrape that ran out of its time"; exit 1; }
+says 11 'Fix: context deadline exceeded: nothing at that address answered within 10s: the host is down or not reachable on the private network, '
+says 11 'or a firewall drops the connection (a closed port, or metrics that are off or bound to another address, answer "connection refused" instead)'
+if grep -E '^FAIL +11 ' <<<"$out" | grep -qF 'per-peer'; then
+  echo "check 11 names the node's per-peer metrics for a target that has never answered"
+  exit 1
+fi
+delay 6
+wait_for 'scrape_duration_seconds{job="celestia-app",instance="127.0.0.1:9266"} > 5 and on (job, instance) up == 1'
+out=$(bash "$GITHUB_WORKSPACE/tools/doctor.sh" --config /dev/null --roles monitor 2>/dev/null) || true
+printf '%s\n' "$out"
+grep -Eq '^WARN +11 +monitor stack +Prometheus and Alertmanager answer; 2 of 2 scrape targets up, but the last scrape of http://127\.0\.0\.1:9266/metrics \([0-9.]+ s\) took more than half ' <<<"$out" ||
+  { echo "check 11 did not warn of a scrape that takes more than 5 s"; exit 1; }
+delay 60
+wait_for 'up{job="celestia-app",instance="127.0.0.1:9266"} == 0'
+out=$(bash "$GITHUB_WORKSPACE/tools/doctor.sh" --config /dev/null --roles monitor 2>/dev/null) || true
+printf '%s\n' "$out"
+says 11 'Fix: context deadline exceeded on http://127.0.0.1:9266/metrics (its last scrape that worked took '
+says 11 " s): the node's per-peer metrics grow from its start and reset at the next celestia-appd restart; "
+if grep -E '^FAIL +11 ' <<<"$out" | grep -qF 'nothing at that address answered'; then
+  echo "check 11 calls an address silent whose last scrape that worked took more than 5 s"
+  exit 1
+fi
 # With the setting back at its default, only root may listen on those ports.
 sudo sysctl -qw net.ipv4.ip_unprivileged_port_start=1024
 out=$(bash "$GITHUB_WORKSPACE/tools/doctor.sh" --config /dev/null --roles monitor --fibre-enabled true 2>/dev/null) || true

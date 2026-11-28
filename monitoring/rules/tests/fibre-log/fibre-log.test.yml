@@ -1,0 +1,113 @@
+# A Fibre unit that writes its output to a file: the example-mainnet inventory with its extras and
+# tools/ci/fibre-log.yml on top (the rules job's fibre-log step renders it here). fibre-1 sets
+# celestia_mon_fibre_log to /var/log/fibre/fibre.log, val-1 (the standby) sets none. Each
+# FibreNotServing text that sends the operator to Fibre's log names that file on fibre-1 and
+# journalctl on val-1.
+rule_files:
+  - celestia-mon.rules.yml
+evaluation_interval: 1m
+
+tests:
+  # Both Fibre servers answer NOT_SERVING: each message names where its own host's Fibre logs.
+  - name: not_ready on both Fibre hosts; fibre-1 names its log file, val-1 the journal
+    interval: 1m
+    input_series:
+      - series: >-
+          probe_grpc_healthcheck_response{job="fibre_health",instance="10.20.0.2:7980",host="fibre-1",role="fibre",serving_status="NOT_SERVING"}
+        values: '1x10'
+      - series: >-
+          probe_grpc_healthcheck_response{job="fibre_health",instance="10.20.0.1:7980",host="val-1",role="fibre",serving_status="NOT_SERVING"}
+        values: '1x10'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: FibreNotServing
+        exp_alerts:
+          - exp_labels:
+              host: fibre-1
+              reason: not_ready
+              severity: message
+            exp_annotations:
+              summary: "Fibre's health check has answered NOT_SERVING for 3 minutes."
+              description: "Uploads may fail. Run grep 'health check failed' /var/log/fibre/fibre.log on fibre-1."
+              runbook: "https://github.com/Huginn-Tech/celestia-validator-monitoring/blob/main/docs/alerts.md#fibrenotserving"
+          - exp_labels:
+              host: val-1
+              reason: not_ready
+              severity: message
+            exp_annotations:
+              summary: "Fibre's health check has answered NOT_SERVING for 3 minutes."
+              description: "Uploads may fail. Run journalctl -u fibre.service | grep 'health check failed' on val-1."
+              runbook: "https://github.com/Huginn-Tech/celestia-validator-monitoring/blob/main/docs/alerts.md#fibrenotserving"
+
+  # fibre-1's Fibre runs and val-1 is a stopped standby. Tensile's count of failed reads rises from 0
+  # to 1 at 90m and to 2 at 121m: not_served goes out at once and names the file to search.
+  - name: A second failed read on fibre-1; not_served names its log file
+    interval: 1m
+    input_series:
+      - series: 'node_systemd_unit_state{job="node",host="fibre-1",name="fibre.service",state="active"}'
+        values: '1x200'
+      - series: 'fibre_server_upload_shard_budget_bytes{job="otelcol",host="fibre-1"}'
+        values: '1000000000000x200'
+      - series: 'node_systemd_unit_state{job="node",host="val-1",name="fibre.service",state="active"}'
+        values: '0x200'
+      - series: 'celestia_mon_fibre_obligations_24h{job="tensile",host="mon-1",outcome="served"}'
+        values: '215x200'
+      - series: 'celestia_mon_fibre_obligations_24h{job="tensile",host="mon-1",outcome="broken"}'
+        values: '0x89 1x30 2x80'
+    alert_rule_test:
+      - eval_time: 90m
+        alertname: FibreNotServing
+        exp_alerts: []
+      - eval_time: 121m
+        alertname: FibreNotServing
+        exp_alerts:
+          - exp_labels:
+              host: fibre-1
+              reason: not_served
+              severity: message
+            exp_annotations:
+              summary: "Fibre did not return rows of a blob the validator signed for."
+              description: "2 failed reads in Tensile's last 24 hours. Run grep 'failed to retrieve blob shard' /var/log/fibre/fibre.log on fibre-1."
+              runbook: https://github.com/Huginn-Tech/celestia-validator-monitoring/blob/main/docs/alerts.md#fibrenotserving
+
+  # From 11m every signature fails on fibre-1 and no upload is accepted. The last accepted uploads
+  # leave the 5-minute window at 14m; 10 minutes later, at 24m, the message names the file to read.
+  - name: Every signature fails on fibre-1; uploads_failing names its log file
+    interval: 1m
+    input_series:
+      - series: >-
+          node_systemd_unit_state{job="node",instance="10.20.0.2:9910",host="fibre-1",role="fibre",name="fibre.service",state="active",type="simple"}
+        values: '1x40'
+      - series: >-
+          node_systemd_unit_start_time_seconds{job="node",instance="10.20.0.2:9910",host="fibre-1",role="fibre",name="fibre.service"}
+        values: '60x40'
+      - series: >-
+          fibre_server_upload_shard_last_success_timestamp_seconds{job="otelcol",instance="10.20.0.2:9911",host="fibre-1",role="fibre"}
+        values: '_ 60+60x9 600x30'
+      - series: >-
+          fibre_server_upload_shard_duration_seconds_count{job="otelcol",instance="10.20.0.2:9911",host="fibre-1",role="fibre",success="true"}
+        values: '30+30x10 330x30'
+      - series: >-
+          fibre_server_upload_shard_duration_seconds_count{job="otelcol",instance="10.20.0.2:9911",host="fibre-1",role="fibre",success="false"}
+        values: '_x11 30+30x29'
+      - series: >-
+          fibre_server_sign_duration_seconds_count{job="otelcol",instance="10.20.0.2:9911",host="fibre-1",role="fibre",success="false"}
+        values: '_x11 30+30x29'
+      - series: >-
+          fibre_server_upload_shard_budget_bytes{job="otelcol",instance="10.20.0.2:9911",host="fibre-1",role="fibre"}
+        values: '1000000000000x40'
+    alert_rule_test:
+      - eval_time: 23m
+        alertname: FibreNotServing
+        exp_alerts: []
+      - eval_time: 24m
+        alertname: FibreNotServing
+        exp_alerts:
+          - exp_labels:
+              host: fibre-1
+              reason: uploads_failing
+              severity: message
+            exp_annotations:
+              summary: "Every upload has failed for 15 minutes."
+              description: "Read /var/log/fibre/fibre.log on fibre-1 and check Storage budget used on the dashboard."
+              runbook: "https://github.com/Huginn-Tech/celestia-validator-monitoring/blob/main/docs/alerts.md#fibrenotserving"

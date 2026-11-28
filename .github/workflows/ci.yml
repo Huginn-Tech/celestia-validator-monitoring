@@ -443,6 +443,34 @@ jobs:
           sed 's/celestia-appd\.service/cosmovisor.service/g' build/mainnet/rules/celestia-mon.rules.yml \
             | cmp - build/one-name/rules/celestia-mon.rules.yml
           cmp <(jq -S '.units.appd = "cosmovisor"' build/mainnet/dashboard-config.json) <(jq -S . build/one-name/dashboard-config.json)
+      # A Fibre unit that writes its output to a file, where journalctl shows nothing: the mainnet
+      # example with tools/ci/fibre-log.yml on top, which sets celestia_mon_fibre_log for fibre-1 only.
+      # That render goes into tests/fibre-log, whose rule tests run there: FibreNotServing's texts name
+      # the file on fibre-1 and journalctl on val-1. With one file set for every Fibre host
+      # (into build/fibre-log-all) the texts name it for any host, and never Fibre's journal.
+      - name: A Fibre unit that logs to a file
+        id: fibre-log
+        run: |
+          set -euo pipefail
+          ansible-playbook -i ansible/inventory/example-mainnet -i tools/ci/fibre-log.yml tools/ci/render.yml \
+            -e celestia_mon_ci_scenario=mainnet -e @tools/ci/mainnet-extras.yml \
+            -e "celestia_mon_ci_tests=$PWD/monitoring/rules/tests/fibre-log" -e "celestia_mon_ci_build=$PWD/build/fibre-log"
+          promtool check rules --lint=none build/fibre-log/rules/celestia-mon.rules.yml
+          promtool test rules monitoring/rules/tests/fibre-log/*.test.yml
+          printf 'all:\n  vars:\n    celestia_mon_fibre_log: /var/log/fibre/fibre.log\n' >"$RUNNER_TEMP/fibre-log-all.yml"
+          ansible-playbook -i ansible/inventory/example-mainnet -i "$RUNNER_TEMP/fibre-log-all.yml" tools/ci/render.yml \
+            -e celestia_mon_ci_scenario=mainnet -e @tools/ci/mainnet-extras.yml \
+            -e "celestia_mon_ci_tests=$PWD/build/fibre-log-all/tests" -e "celestia_mon_ci_build=$PWD/build/fibre-log-all"
+          promtool check rules --lint=none build/fibre-log-all/rules/celestia-mon.rules.yml
+          for want in "Uploads may fail. Run grep 'health check failed' /var/log/fibre/fibre.log on {{ \$labels.host }}." \
+                      "Run grep 'failed to retrieve blob shard' /var/log/fibre/fibre.log on {{ \$labels.host }}." \
+                      'description: "Read /var/log/fibre/fibre.log on {{ $labels.host }} and check Storage budget used on the dashboard."'; do
+            grep -qF -- "$want" build/fibre-log-all/rules/celestia-mon.rules.yml || { echo "the rules do not say: $want"; exit 1; }
+          done
+          if grep -qF 'journalctl -u fibre' build/fibre-log-all/rules/celestia-mon.rules.yml; then
+            echo "with one log file for every Fibre host, the rules still name Fibre's journal"
+            exit 1
+          fi
       - name: promtool check config
         id: promtool-config
         run: |
@@ -860,7 +888,8 @@ jobs:
   # standby: doctor on the mainnet roles, on the runner: a stopped stand-in for a standby Fibre unit
   # (loaded, inactive, signer named by host name) and a backup node's config.toml. With two
   # fibre_hosts the stopped unit is a standby (OK 6), its signer must be an IP (FAIL 17) and
-  # the fix never starts it; with one it is down (FAIL 6). On a backup node check 2 is INFO.
+  # the fix never starts it; with one it is down (FAIL 6), and its fix names the file the unit
+  # writes its output to in place of the journal. On a backup node check 2 is INFO.
   # md: doctor's md RAID lines (check 10, one per array) on the runner, which has no md array: stand-in
   # mdstat files (--mdstat) and a stand-in node_exporter, a loaded unit whose --web.listen-address
   # points at a static metrics file served on 127.0.0.1:19910. An array missing a disk fails, one
@@ -904,7 +933,8 @@ jobs:
   # with a node and Fibre on loopback, a backup node under cosmovisor, the KMS host, and a host that
   # runs none of them, not as root. It finds each unit by its binary and prints the groups, the entry
   # for hosts.yml and the steps on the Celestia side, exits 0 and writes no file. The one box also
-  # shows the signer settings Fibre exits on, and that the namespace celestia needs no step.
+  # shows the signer settings Fibre exits on, and that the namespace celestia needs no step. The entry
+  # names the log file of a Fibre unit that writes its output to one, and not of one on the journal.
   doctor:
     name: ${{ matrix.job }}
     strategy:
@@ -945,6 +975,8 @@ jobs:
   # A silence on a label a rule sets counts as naming it. The closed job then gives way to static
   # files behind the stand-in: failed heartbeats (FAIL 22, the exit code 1), and celestia-mon-tensile
   # down, up with nothing read, with no endpoint registered and with one but no check (check 12).
+  # Last, check 11 on a celestia-app scrape over its sample limit, and on one that runs out of its
+  # time against tools/ci/slow_stub.py: a target that never answered, and one that answered slowly.
   doctor-monitor:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -969,7 +1001,8 @@ jobs:
   # then Prometheus at the pinned version with the install's scrape job and relabelling, and doctor
   # check 24 on it. A static file stands in for node_exporter's unit states: fibre-d's Fibre unit is
   # active (its closed port is Not checked), fibre-e's is not (a standby). Then each host under a
-  # unit name of its own (fibre_units), with collector targets, for checks 13, 19 and 24.
+  # unit name of its own (fibre_units), with collector targets, for checks 13, 19 and 24, and with
+  # fibre-b's log in a file (fibre_logs), which the fixes of checks 19 and 24 then name.
   doctor-readiness:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -1928,11 +1961,15 @@ jobs:
       # split, mainnet with its extras, mainnet on Mocha (mocha) and with gov off (nogov), split with tmkms
       # signing through several nodes (multi), and fibre-apart, reported as new while the base branch has
       # no such example. It fails unless each comes out byte for byte as the base branch's, apart from the
-      # scenarios in changed, whose renders this branch changes on purpose: all of them, as ServiceDown
-      # tells a scrape that Prometheus refuses for its sample limit from an unreachable endpoint (its rules for
-      # celestia-appd's metrics, node_exporter and the collector), and a host with a refused scrape counts as
-      # one that answers (MonitorCannotReach and, where the monitor has a host of its own, what NodeNotAdvancing
-      # and FibreDown wait for).
+      # scenarios in changed, whose renders this branch changes on purpose: all of them, as NodeNotAdvancing
+      # without a height and ValidatorNotSigning without a last signed height page only for one that was
+      # there (read in the last day, the page firing in the last hour, or every node's scrape succeeding),
+      # and, with Fibre on, FibreDown's unit check only for a Fibre that was there (one seen running in the
+      # last day, the page firing in the last hour, or every Fibre host's node_exporter scrape succeeding
+      # and reading systemd), and where the monitor has a host of its own MonitorCannotReach's page only
+      # after a host answered in the last day or it fired in the last hour, its per-host message giving
+      # way to the page only then (all but single for those two): the expressions of those five rules
+      # only, no text, hold or label.
       # The base branch's renders first get the text changes in renames (sed expressions), which this
       # branch makes in every render: none. The differences are in the job summary.
       - name: The rules and dashboard settings render as on the base branch

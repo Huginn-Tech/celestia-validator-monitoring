@@ -2,7 +2,10 @@
 # Fibre unit has been active on any Fibre host for 10 minutes: the unit is stopped or not loaded,
 # or fibre-1's node_exporter is unreachable (the monitor runs elsewhere, so that means the host is
 # likely down) and its series are gone. A Fibre that still answers its health check there runs, so
-# only node_exporter is gone: no page. fibredown-crashloop.test.yml holds the crash loop at 15 s.
+# only node_exporter is gone: no page. The page needs a Fibre that was there: one seen running in the
+# last day, the page firing already, or fibre-1's node_exporter answering and reading systemd now; a
+# new install whose Fibre box is not read yet does not page. fibredown-crashloop.test.yml holds the
+# crash loop at 15 s.
 rule_files:
   - celestia-mon.rules.yml
 evaluation_interval: 1m
@@ -69,6 +72,8 @@ tests:
               runbook: "https://github.com/Huginn-Tech/celestia-validator-monitoring/blob/main/docs/alerts.md#fibredown"
 
   # val-1 still answers, so the monitor reaches the hosts: fibre-1 is down, and Fibre with it.
+  # fibre-1's node_exporter does not answer from 5m, but its Fibre unit was read active until 4m,
+  # so the page comes as it did.
   - name: Fibre host stops answering; a page after 10 minutes
     interval: 1m
     input_series:
@@ -142,7 +147,9 @@ tests:
         exp_alerts: []
 
   # node_exporter answers but lists no fibre.service: celestia_mon_units.fibre names the wrong unit.
-  # Fibre's answer to the health check does not excuse that: this is the only alert for it.
+  # Fibre's answer to the health check does not excuse that: this is the only alert for it. No
+  # fibre.service was ever read, and the page comes from the start: fibre-1's node_exporter answers
+  # and reads systemd, so the missing unit is one Prometheus reads (and Fibre answered there too).
   - name: The inventory names the wrong unit while Fibre answers its health check; a page after 10 minutes
     interval: 1m
     input_series:
@@ -185,3 +192,174 @@ tests:
       - eval_time: 30m
         alertname: FibreDown
         exp_alerts: []
+
+  # A new install, the boxes one after another: val-1 is read from the start, and fibre-1 is in the
+  # inventory but not installed yet, so neither of its endpoints has ever answered (25 hours here).
+  # No Fibre unit is seen active, and no Fibre was ever seen running: the Fibre may run on the host
+  # Prometheus has not read, so nothing pages, not even as pending. MonitorCannotReach names fibre-1
+  # after its 3 minutes and goes on firing.
+  - name: New install, fibre-1 not read yet; no FibreDown, MonitorCannotReach for fibre-1
+    interval: 1m
+    input_series:
+      - series: >-
+          up{job="celestia-app",instance="10.10.0.1:26660",host="val-1",role="validator"}
+        values: '1x1510'
+      - series: >-
+          up{job="node",instance="10.10.0.1:9910",host="val-1",role="validator"}
+        values: '1x1510'
+      - series: >-
+          node_systemd_unit_state{job="node",instance="10.10.0.1:9910",host="val-1",role="validator",name="celestia-appd.service",state="active",type="simple"}
+        values: '1x1510'
+      - series: >-
+          cometbft_consensus_height{chain_id="celestia",job="celestia-app",instance="10.10.0.1:26660",host="val-1",role="validator"}
+        values: '1000+10x1510'
+      - series: >-
+          cometbft_consensus_validator_last_signed_height{chain_id="celestia",job="celestia-app",instance="10.10.0.1:26660",host="val-1",role="validator",validator_address="0123456789ABCDEF0123456789ABCDEF01234567"}
+        values: '999+10x1510'
+      - series: >-
+          up{job="node",instance="10.10.0.3:9910",host="fibre-1",role="fibre"}
+        values: '0x1510'
+      - series: >-
+          up{job="otelcol",instance="10.10.0.3:9911",host="fibre-1",role="fibre"}
+        values: '0x1510'
+    promql_expr_test:
+      - expr: ALERTS{alertname="FibreDown"}
+        eval_time: 10m
+        exp_samples: []
+      - expr: ALERTS{alertname="FibreDown"}
+        eval_time: 25h
+        exp_samples: []
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: MonitorCannotReach
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: MonitorCannotReach
+        exp_alerts:
+          - exp_labels:
+              severity: message
+              host: fibre-1
+            exp_annotations:
+              summary: "fibre-1 answers on none of its metrics endpoints."
+              description: "Check the host and its link to mon-1. The alerts that read this host cannot fire."
+              runbook: "https://github.com/Huginn-Tech/celestia-validator-monitoring/blob/main/docs/alerts.md#monitorcannotreach"
+      - eval_time: 10m
+        alertname: FibreDown
+        exp_alerts: []
+      - eval_time: 30m
+        alertname: FibreDown
+        exp_alerts: []
+      - eval_time: 25h
+        alertname: FibreDown
+        exp_alerts: []
+      - eval_time: 25h
+        alertname: MonitorCannotReach
+        exp_alerts:
+          - exp_labels:
+              severity: message
+              host: fibre-1
+            exp_annotations:
+              summary: "fibre-1 answers on none of its metrics endpoints."
+              description: "Check the host and its link to mon-1. The alerts that read this host cannot fire."
+              runbook: "https://github.com/Huginn-Tech/celestia-validator-monitoring/blob/main/docs/alerts.md#monitorcannotreach"
+
+  # fibre-1's node_exporter has never answered (its port is closed to mon-1), while its collector and
+  # Fibre's health check do: ServiceDown names node_exporter after its 3 minutes. Fibre answers
+  # SERVING until 4m and then stops answering. No Fibre unit was ever read, but Fibre was seen
+  # running, so the page comes 10 minutes after the answers stop: pending at 5m, firing at 15m.
+  - name: Fibre stops on a host whose node_exporter never answered; a page after 10 minutes
+    interval: 1m
+    input_series:
+      - series: >-
+          up{job="node",instance="10.10.0.1:9910",host="val-1",role="validator"}
+        values: '1x30'
+      - series: >-
+          node_systemd_unit_state{job="node",instance="10.10.0.1:9910",host="val-1",role="validator",name="celestia-appd.service",state="active",type="simple"}
+        values: '1x30'
+      - series: >-
+          up{job="node",instance="10.10.0.3:9910",host="fibre-1",role="fibre"}
+        values: '0x30'
+      - series: >-
+          up{job="otelcol",instance="10.10.0.3:9911",host="fibre-1",role="fibre"}
+        values: '1x30'
+      - series: >-
+          probe_grpc_healthcheck_response{job="fibre_health",instance="10.10.0.3:7980",host="fibre-1",role="fibre",serving_status="SERVING"}
+        values: '1x4 0x26'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: ServiceDown
+        exp_alerts:
+          - exp_labels:
+              job: node
+              instance: 10.10.0.3:9910
+              host: fibre-1
+              role: fibre
+              severity: message
+              unit: node_exporter
+            exp_annotations:
+              summary: "node_exporter is unreachable."
+              description: "The service and disk alerts of this host cannot fire."
+              runbook: "https://github.com/Huginn-Tech/celestia-validator-monitoring/blob/main/docs/alerts.md#servicedown"
+      - eval_time: 14m
+        alertname: FibreDown
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: FibreDown
+        exp_alerts:
+          - exp_labels:
+              severity: page
+            exp_annotations:
+              summary: "No Fibre unit is seen active on fibre-1."
+              description: "Check systemctl status fibre.service on the host that should run it."
+              runbook: "https://github.com/Huginn-Tech/celestia-validator-monitoring/blob/main/docs/alerts.md#fibredown"
+
+  # fibre-1 goes down at 5m, as in "Fibre host stops answering", and stays down for more than a day.
+  # The page fires at 15m. The Fibre unit last read active is the one at 4m, which leaves the day's
+  # window at 24h4m: from then the page holds on its own ALERTS series, each evaluation reading the
+  # one before, so it is still firing at 25h with no Fibre seen running in the window.
+  - name: Fibre host down for more than a day; FibreDown holds past the day
+    interval: 1m
+    input_series:
+      - series: >-
+          up{job="node",instance="10.10.0.1:9910",host="val-1",role="validator"}
+        values: '1x1510'
+      - series: >-
+          node_systemd_unit_state{job="node",instance="10.10.0.1:9910",host="val-1",role="validator",name="celestia-appd.service",state="active",type="simple"}
+        values: '1x1510'
+      - series: >-
+          up{job="node",instance="10.10.0.3:9910",host="fibre-1",role="fibre"}
+        values: '1x4 0x1505'
+      - series: >-
+          node_systemd_unit_state{job="node",instance="10.10.0.3:9910",host="fibre-1",role="fibre",name="fibre.service",state="active",type="simple"}
+        values: '1x4 stale'
+    promql_expr_test:
+      - expr: count(max_over_time(node_systemd_unit_state{name="fibre.service",state="active"}[1d]) == 1)
+        eval_time: 24h3m
+        exp_samples:
+          - labels: '{}'
+            value: 1
+      - expr: count(max_over_time(node_systemd_unit_state{name="fibre.service",state="active"}[1d]) == 1)
+        eval_time: 24h4m
+        exp_samples: []
+    alert_rule_test:
+      - eval_time: 14m
+        alertname: FibreDown
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: FibreDown
+        exp_alerts:
+          - exp_labels:
+              severity: page
+            exp_annotations:
+              summary: "No Fibre unit is seen active on fibre-1."
+              description: "Check systemctl status fibre.service on the host that should run it."
+              runbook: "https://github.com/Huginn-Tech/celestia-validator-monitoring/blob/main/docs/alerts.md#fibredown"
+      - eval_time: 25h
+        alertname: FibreDown
+        exp_alerts:
+          - exp_labels:
+              severity: page
+            exp_annotations:
+              summary: "No Fibre unit is seen active on fibre-1."
+              description: "Check systemctl status fibre.service on the host that should run it."
+              runbook: "https://github.com/Huginn-Tech/celestia-validator-monitoring/blob/main/docs/alerts.md#fibredown"
