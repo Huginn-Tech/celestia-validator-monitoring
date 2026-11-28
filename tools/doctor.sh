@@ -299,9 +299,15 @@ unit_loaded() { [[ $(unit_prop "$1" LoadState) == loaded ]]; }
 # unit -> the file its output goes to instead of the journal, empty for the journal: the last
 # StandardOutput= of its unit file and drop-ins where that is append:, file: or truncate: with a
 # path, else such a StandardError=. "journalctl -u" shows nothing of what the unit writes there.
-# A path with a systemd specifier (%) or a blank is not printed, so the fixes name the journal: doctor
-# cannot expand specifiers, and a command with that path as written would read the wrong file.
+# unit_log_raw prints that path as the unit file writes it. unit_log_file leaves out a path with a
+# systemd specifier (%) or a blank, so the fixes name the journal: doctor cannot expand specifiers,
+# and a command with that path as written would read the wrong file.
 unit_log_file() {
+  local f
+  f=$(unit_log_raw "$1")
+  if [[ $f != *[%[:space:]]* ]]; then printf '%s' "$f"; fi
+}
+unit_log_raw() {
   systemctl cat "$1" 2>/dev/null | awk '
     /^[ \t]*StandardOutput[ \t]*=/ { o = $0 }
     /^[ \t]*StandardError[ \t]*=/ { e = $0 }
@@ -312,7 +318,7 @@ unit_log_file() {
         sub(/[ \t]+$/, "", v[i])
         if (v[i] ~ /^(append|file|truncate):\//) {
           sub(/^[a-z]+:/, "", v[i])
-          if (v[i] !~ /[% \t]/) print v[i]
+          print v[i]
           exit
         }
       }
@@ -3796,8 +3802,15 @@ survey() {
     entry+=("      celestia_mon_fibre_mount: ${fmount:-<mount point of $fhome>}"
       "      celestia_mon_fibre_public_endpoint: \"<public host or IP>:${fport:-7980}\"  # what valaddr set-host registers while this box's Fibre is the active one")
     if [[ -n $fport && $fport != 7980 ]]; then entry+=("      celestia_mon_fibre_port: $fport"); fi
-    flog=$(unit_log_file "$fibre")
-    if [[ -n $flog ]]; then entry+=("      celestia_mon_fibre_log: $flog  # $fibre.service writes its output there, not to the journal: the alerts name this file"); fi
+    # The file as the unit writes it, printed as the setting only where the install takes it as it is.
+    # A path with a systemd specifier (%) or another character gets a comment asking for the full path.
+    flog=$(unit_log_raw "$fibre")
+    if [[ $flog =~ ^/[A-Za-z0-9_.@+/-]+$ ]]; then
+      entry+=("      celestia_mon_fibre_log: $flog  # $fibre.service writes its output there, not to the journal: the alerts name this file")
+    elif [[ -n $flog ]]; then
+      entry+=("      # $fibre.service writes its output to $flog, not to the journal: set celestia_mon_fibre_log to that file's full path," \
+        "      # with any % specifier written out (letters, digits and / . _ @ + - only), so the alerts name it")
+    fi
   fi
   if [[ -n $appd && -r $cfg ]]; then
     mladdr=$(toml_get "$cfg" instrumentation prometheus_listen_addr)
