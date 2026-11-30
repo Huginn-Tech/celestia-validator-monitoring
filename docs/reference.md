@@ -214,7 +214,7 @@ Two installs on one box would share the same `celestia-mon-*` units and ports, a
 
 Nothing is installed with apt or pip. `install.sh` downloads the [uv](https://github.com/astral-sh/uv) binary pinned in `versions.yml`, checks its sha256, and uses it to install the pinned ansible-core and every package it needs, from `ansible/requirements.lock` with the sha256 of each file (wheels only), into a temporary directory under `/var/tmp/celestia-mon-install`, which it deletes when it ends, also on failure. The vault password, the decrypted copy `--edit-vault` opens and the copy `--edit-secrets` edits go to `/run/celestia-mon-install`, in memory, deleted the same way. `install.sh` refuses to run when the lock does not match the `ansible_core` pin in `versions.yml`. The lock is made in GitHub Actions by the `lock` workflow (`.github/workflows/lock.yml`), never on a workstation.
 
-`install.sh` runs the package and the inventory as root, so it refuses to run when a file there belongs to a user other than root and you, or is writable by every user.
+`install.sh` runs the package and the inventory as root, so it refuses to run when a file there belongs to a user other than root and you, or is writable by every user. It also stops when the inventory folder itself holds a file that is not an inventory file (`.yml`, `.yaml` or `.json`), such as a backup copy named `hosts.yml.old`: Ansible reads every file there as part of the inventory. Keep backups outside the folder.
 
 ### Releases
 
