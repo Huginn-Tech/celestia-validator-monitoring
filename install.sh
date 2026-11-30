@@ -577,6 +577,19 @@ unsafe=$(find -L "${checked[@]}" -xdev ! -type l \( -perm -0002 -o \( ! -user 0 
   die "$unsafe belongs to another user, or another user or group can write to it: only root or the user running sudo" \
     "may own these files and write to them (chown -R, chmod -R go-w)"
 
+# Ansible reads every file of an inventory folder as a part of the inventory, apart from group_vars,
+# host_vars, names that start with a dot and the endings it skips (below). Any other file that is not
+# .yml, .yaml or .json, such as a backup copy named hosts.yml.old, makes it warn at every run that it
+# cannot read it, and an executable one would be run as an inventory script.
+if [[ -d $inventory ]]; then
+  stray=$(find -L "$inventory" -mindepth 1 -maxdepth 1 -type f ! -name '.*' ! -name '*.yml' ! -name '*.yaml' ! -name '*.json' \
+    ! -name '*~' ! -name '*.bak' ! -name '*.orig' ! -name '*.swp' ! -name '*.md' ! -name '*.txt' ! -name '*.rst' \
+    ! -name '*.ini' ! -name '*.cfg' ! -name '*.retry' -print -quit 2>/dev/null || true)
+  [[ -z $stray ]] ||
+    die "$stray is in the inventory folder and is not an inventory file (.yml, .yaml or .json): Ansible would try to read" \
+      "it as one at every run. Move it out of $inventory, for example a backup copy of hosts.yml to your home directory."
+fi
+
 # The survey is celestia-mon-doctor's, from this copy, before anything is downloaded.
 if [[ $mode == survey ]]; then
   exec bash "$repo/tools/doctor.sh" --survey

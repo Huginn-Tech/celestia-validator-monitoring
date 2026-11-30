@@ -1,9 +1,8 @@
 # Settings for celestia-mon-doctor (/usr/local/bin/celestia-mon-doctor), written by the celestia-mon playbook.
 # The next playbook run overwrites this file: change the inventory instead.
 # Any key can also be passed as a flag, for example --node-home /path.
-{# Both plays that install doctor render this file on a host with several roles, so it may
-   only use the shared celestia_mon settings and vars, groups and hostvars; anything else would make
-   the two renders differ and every run report a change. #}
+{# The Collectors play renders this file on every host, before the monitor's roles run, so it may
+   only use the shared celestia_mon settings and vars, groups and hostvars. #}
 {% set node_hosts = celestia_mon_appd_hosts %}
 {% set fibre_hosts = groups.get('fibre', []) if (celestia_mon_fibre_enabled | bool) else [] %}
 {# NAME=host:port of every Fibre host that sets an endpoint: doctor accepts a registration of any of them. #}

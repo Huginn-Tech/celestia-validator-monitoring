@@ -97,11 +97,6 @@
     - role: celestia_mon_tensile
     - role: celestia_mon_signal
     - role: celestia_mon_grafana
-  tasks:
-    - name: Install doctor
-      ansible.builtin.include_role:
-        name: celestia_mon
-        tasks_from: doctor
 
 - name: Check that nothing celestia-mon installed listens on a public address
   hosts: all

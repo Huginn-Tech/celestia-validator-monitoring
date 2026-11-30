@@ -1163,6 +1163,9 @@ jobs:
             'Set celestia_mon_deadman_webhook_url'
           refused "$(gate sources 's#celestia_mon_firewall_sources: .*#celestia_mon_firewall_sources: [192.168.0.0/8]#')" \
             'must be a list of private addresses'
+          # A backup copy next to hosts.yml, with the inventory given as its folder: Ansible would read it too.
+          cp "$(gate stray 's#^$##')" "$RUNNER_TEMP/gate-stray/hosts.yml.old"
+          refused "$RUNNER_TEMP/gate-stray" 'is in the inventory folder and is not an inventory file'
           # Plain http to a public RPC; and, from a validator host, a monitor whose address is a range.
           refused "$(gate signal 's#rpc: \["http://10\.255\.0\.3:8767"\]#rpc: ["http://rpc.example.org:26657"]#')" \
             'https unless the node is this host'

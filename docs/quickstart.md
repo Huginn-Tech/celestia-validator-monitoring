@@ -68,7 +68,9 @@ One inventory describes every box, and every box you install on gets the same co
    rsync -a ~/celestia-mon-inventory/ <box>:celestia-mon-inventory/
    ```
 
-   It holds no secret. Run `install.sh` again on every box after each change to it, with the new copy on each.
+   That needs SSH from this box to the other one. Without it, copy the folder through your own machine (`scp -3 -r <box-a>:celestia-mon-inventory <box-b>:`), or write the same files on each box.
+
+   It holds no secret. Run `install.sh` again on every box after each change to it, with the new copy on each. Keep no copies or backups in the folder: Ansible reads every `.yml` file at its top as part of the inventory, and `install.sh` stops on a file of another kind there, such as `hosts.yml.old`.
 
 ## 4. Add the secrets on the monitor
 

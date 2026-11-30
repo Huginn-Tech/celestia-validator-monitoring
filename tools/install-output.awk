@@ -126,8 +126,7 @@ pending != "" {
   task_changed = 0
   if (match($0, /\[[a-z_]+ : /)) {
     role = substr($0, RSTART + 1, RLENGTH - 4)
-    # doctor is installed in two plays on the monitor host; its line is the first one.
-    if ($0 ~ /celestia-mon-doctor/) { if (!("celestia-mon-doctor" in seen)) open_part("celestia-mon-doctor") }
+    if ($0 ~ /celestia-mon-doctor/) open_part("celestia-mon-doctor")
     else if (role in label) open_part(label[role])
   }
   # The record of the install this host belongs to (site.yml): tasks of no role.
