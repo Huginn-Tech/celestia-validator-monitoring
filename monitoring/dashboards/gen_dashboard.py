@@ -679,7 +679,9 @@ def seconds(text):
 
 
 def minutes_text(secs):
-    """A duration in seconds as text: "1 minute", "10 minutes"."""
+    """A duration in seconds as text: "15 seconds", "1 minute", "10 minutes"."""
+    if secs < 60:
+        return "%d seconds" % secs
     m = secs / 60.0
     return "%g minute%s" % (m, "" if m == 1 else "s")
 

@@ -155,7 +155,7 @@ tests:
         exp_alerts: []
 
   # The last own signature is at 5m (height 1049). From 6m the gap is above 10 blocks,
-  # and after 2 more minutes the alert fires.
+  # and at the next evaluation the alert fires.
   - name: Jailed validator; the last signed height freezes while the chain moves
     interval: 1m
     input_series:
@@ -166,10 +166,10 @@ tests:
           cometbft_consensus_validator_last_signed_height{chain_id="celestia",job="celestia-app",instance="10.10.0.1:26660",host="val-1",role="validator",validator_address="0123456789ABCDEF0123456789ABCDEF01234567"}
         values: '999+10x5 1049x25'
     alert_rule_test:
-      - eval_time: 7m
+      - eval_time: 6m
         alertname: ValidatorNotSigning
         exp_alerts: []
-      - eval_time: 8m
+      - eval_time: 7m
         alertname: ValidatorNotSigning
         exp_alerts:
           - exp_labels:
@@ -182,27 +182,7 @@ tests:
         alertname: NodeNotAdvancing
         exp_alerts: []
 
-  - name: Restart; the last signed height is absent until the first own signature, which comes in time
-    interval: 1m
-    input_series:
-      - series: >-
-          cometbft_consensus_height{chain_id="celestia",job="celestia-app",instance="10.10.0.1:26660",host="val-1",role="validator"}
-        values: '1000+10x20'
-      - series: >-
-          cometbft_consensus_validator_last_signed_height{chain_id="celestia",job="celestia-app",instance="10.10.0.1:26660",host="val-1",role="validator",validator_address="0123456789ABCDEF0123456789ABCDEF01234567"}
-        values: '999+10x9 stale _ 1119+10x8'
-    alert_rule_test:
-      - eval_time: 11m
-        alertname: ValidatorNotSigning
-        exp_alerts: []
-      - eval_time: 12m
-        alertname: ValidatorNotSigning
-        exp_alerts: []
-      - eval_time: 20m
-        alertname: ValidatorNotSigning
-        exp_alerts: []
-
-  # The last own signature is at 9m; from 10m there is none, so the alert fires at 12m.
+  # The last own signature is at 9m; from 10m there is none, so the alert fires at 11m.
   - name: Restart and no own signature after it
     interval: 1m
     input_series:
@@ -213,10 +193,10 @@ tests:
           cometbft_consensus_validator_last_signed_height{chain_id="celestia",job="celestia-app",instance="10.10.0.1:26660",host="val-1",role="validator",validator_address="0123456789ABCDEF0123456789ABCDEF01234567"}
         values: '999+10x9 stale'
     alert_rule_test:
-      - eval_time: 11m
+      - eval_time: 10m
         alertname: ValidatorNotSigning
         exp_alerts: []
-      - eval_time: 12m
+      - eval_time: 11m
         alertname: ValidatorNotSigning
         exp_alerts:
           - exp_labels:

@@ -180,7 +180,7 @@ tests:
               summary: "tmkms-signer.service is not active."
               runbook: "https://github.com/Huginn-Tech/celestia-validator-monitoring/blob/main/docs/alerts.md#servicedown"
 
-  # The last own signature is at 5m (height 1049); the alert fires at 8m and points at kms-1's unit.
+  # The last own signature is at 5m (height 1049); the alert fires at 7m and points at kms-1's unit.
   - name: The validator stops signing; ValidatorNotSigning names kms-1's tmkms unit
     interval: 1m
     input_series:
@@ -191,10 +191,10 @@ tests:
           cometbft_consensus_validator_last_signed_height{chain_id="celestia",job="celestia-app",instance="10.30.0.1:26660",host="val-1",role="validator",validator_address="0123456789ABCDEF0123456789ABCDEF01234567"}
         values: '999+10x5 1049x25'
     alert_rule_test:
-      - eval_time: 7m
+      - eval_time: 6m
         alertname: ValidatorNotSigning
         exp_alerts: []
-      - eval_time: 8m
+      - eval_time: 7m
         alertname: ValidatorNotSigning
         exp_alerts:
           - exp_labels:

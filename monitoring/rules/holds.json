@@ -5,7 +5,7 @@
     "NodeBehind": {"alert": "NodeBehind", "for": "10m"},
     "NodePeersLow message": {"alert": "NodePeersLow", "labels": {"severity": "message"}, "for": "5m"},
     "NodePeersLow page": {"alert": "NodePeersLow", "labels": {"severity": "page"}, "for": "1m"},
-    "ValidatorNotSigning": {"alert": "ValidatorNotSigning", "for": "2m"},
+    "ValidatorNotSigning": {"alert": "ValidatorNotSigning", "for": "15s"},
     "SignaturesMissed": {"alert": "SignaturesMissed", "for": "10m"},
     "RemoteSignerProblem slow": {"alert": "RemoteSignerProblem", "expr": "cometbft_privval_signing_latency_median_seconds", "for": "15m"},
     "ServiceDown unreachable": {"alert": "ServiceDown", "labels": {"unit": "celestia_app|node_exporter|otelcol"}, "for": "3m"},
