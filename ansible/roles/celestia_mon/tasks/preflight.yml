@@ -558,6 +558,11 @@
                  sudo systemctl daemon-reload
                  and leave the unit stopped: it is not active here (a standby), and it uses the new endpoint when it next starts.
       {% endif %}
+      {% if celestia_mon_preflight_fibre_got %}
+                 Fibre takes one OTLP endpoint: if {{ celestia_mon_preflight_fibre_got }} is a collector of your own, you can keep it and
+                 forward to {{ celestia_mon_preflight_fibre_want }} from its metrics pipeline (an otlphttp exporter) instead;
+                 celestia-mon-doctor check 7 then stays FAIL, and check 13 on the monitor shows whether the metrics arrive.
+      {% endif %}
       {% endif %}
       {% endif %}
       ufw:       {{ celestia_mon_preflight_ufw_text }}

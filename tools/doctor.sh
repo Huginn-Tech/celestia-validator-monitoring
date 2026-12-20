@@ -1655,7 +1655,7 @@ check_fibre_otel() {
     else
       detail="$src is $got, not the local collector $want"
     fi
-    report FAIL 7 "$name" "$detail. Fix: set it to $want (the base URL, without /v1/metrics), run \"systemctl daemon-reload\", $apply"
+    report FAIL 7 "$name" "$detail. Fix: set it to $want (the base URL, without /v1/metrics), run \"systemctl daemon-reload\", $apply. Fibre takes one OTLP endpoint: if $got is a collector of your own, you can keep it and forward to $want from its metrics pipeline (an otlphttp exporter); this check then stays FAIL, and check 13 on the monitor shows whether the metrics arrive"
     return
   fi
   if [[ -z $(listeners "$port") ]]; then
@@ -3856,7 +3856,7 @@ survey() {
     if [[ -z $otel ]]; then
       steps+=("Fibre sends no metrics yet: add \"--otel-endpoint $want\" to ExecStart in $fibre.service (or Environment=FIBRE_OTEL_ENDPOINT=$want), run \"systemctl daemon-reload\", $fapply. The collector the install puts on this box takes them there")
     elif [[ $otel != "$want" && $otel != "${want/127.0.0.1/localhost}" ]]; then
-      steps+=("Fibre sends its metrics to $otel: set --otel-endpoint (or FIBRE_OTEL_ENDPOINT) in $fibre.service to $want, the collector the install puts on this box, run \"systemctl daemon-reload\", $fapply")
+      steps+=("Fibre sends its metrics to $otel: set --otel-endpoint (or FIBRE_OTEL_ENDPOINT) in $fibre.service to $want, the collector the install puts on this box, run \"systemctl daemon-reload\", $fapply. Fibre takes one OTLP endpoint: if $otel is a collector of your own, you can keep it and forward to $want from its metrics pipeline (an otlphttp exporter); doctor check 7 then stays FAIL, and check 13 on the monitor shows whether the metrics arrive")
     fi
     if [[ -z $aaddr || -z $saddr ]]; then
       steps+=("Run the survey as root: $fcfg is not readable, so which node Fibre reads and signs through was not read")

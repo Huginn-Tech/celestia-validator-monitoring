@@ -36,9 +36,8 @@ On each box you install on, as your own user, download a release from the reposi
 ```sh
 tag=vX.Y.Z   # the release you install
 url=https://github.com/Huginn-Tech/celestia-validator-monitoring/releases/download/$tag
-curl -fsSLO "$url/celestia-validator-monitoring-$tag.tar.gz" && curl -fsSLO "$url/SHA256SUMS"
-sha256sum -c SHA256SUMS   # must print: celestia-validator-monitoring-<tag>.tar.gz: OK
-tar -xzf "celestia-validator-monitoring-$tag.tar.gz" && cd "celestia-validator-monitoring-$tag"
+curl -fsSLO "$url/celestia-validator-monitoring-$tag.tar.gz" && curl -fsSLO "$url/SHA256SUMS" &&
+  sha256sum -c SHA256SUMS && tar -xzf "celestia-validator-monitoring-$tag.tar.gz" && cd "celestia-validator-monitoring-$tag"
 ```
 
 The KMS box needs nothing, unless you want its disks watched ([layouts.md](layouts.md#kms)). To install a commit you reviewed in a clone of the repository, pack a copy yourself: [reference.md](reference.md#install-from-a-copy-you-pack-yourself).
@@ -121,7 +120,7 @@ prometheus_listen_addr = "<this box's private address>:26660"
 
 Then restart celestia-appd. The default `prometheus_listen_addr = ":26660"` listens on every address, so set the private address (`127.0.0.1` on one box whose `celestia_mon_private_ip` is `127.0.0.1`). The `namespace` can stay `cometbft` (the default) or be `celestia`. A remote signer needs nothing extra: with `priv_validator_laddr` set and `prometheus = true`, the node exports the signer metrics.
 
-**Fibre's metrics,** on each Fibre box. Fibre pushes its metrics over OTLP to the collector the install put on its box, at `127.0.0.1:9915`. Add `--otel-endpoint http://127.0.0.1:9915` to `ExecStart` in Fibre's unit (`sudo systemctl edit --full <fibre unit>`), or set `FIBRE_OTEL_ENDPOINT=http://127.0.0.1:9915` where the unit already sets that variable; use the base URL, without `/v1/metrics`. Then `sudo systemctl daemon-reload && sudo systemctl restart <fibre unit>`. On a standby Fibre box, run only `sudo systemctl daemon-reload` and leave the unit stopped: it uses the new endpoint when it next starts. The plan's `Fibre:` line names the exact change for each box.
+**Fibre's metrics,** on each Fibre box. Fibre pushes its metrics over OTLP to the collector the install put on its box, at `127.0.0.1:9915`. Add `--otel-endpoint http://127.0.0.1:9915` to `ExecStart` in Fibre's unit (`sudo systemctl edit --full <fibre unit>`), or set `FIBRE_OTEL_ENDPOINT=http://127.0.0.1:9915` where the unit already sets that variable; use the base URL, without `/v1/metrics`. Then `sudo systemctl daemon-reload && sudo systemctl restart <fibre unit>`. On a standby Fibre box, run only `sudo systemctl daemon-reload` and leave the unit stopped: it uses the new endpoint when it next starts. The plan's `Fibre:` line names the exact change for each box. Fibre takes one OTLP endpoint for its metrics and traces: if it already sends them to a collector of your own, you can keep that endpoint and forward the metrics to `http://127.0.0.1:9915` from that collector's metrics pipeline (an `otlphttp` exporter) instead. `doctor` check 7 on the Fibre box then stays FAIL, because it reads only the unit's endpoint; check 13 on the monitor shows whether the metrics arrive.
 
 **The node Fibre reads.** Fibre reads the chain through a node's app gRPC, at its `app_grpc_address` (`127.0.0.1:9090` by default), and cannot start while that node does not answer. Where Fibre reads the node on its own box, keep `[grpc] address = "127.0.0.1:9090"` in that node's `app.toml`. Where it reads a node on another box, that node serves its app gRPC on its private address and lets only the Fibre box in: [layouts.md](layouts.md) has the lines for each layout, and `doctor` check 27 on the Fibre box names the node it reads.
 
@@ -176,7 +175,13 @@ $amtool $am alert add alertname=CelestiaMonTest severity=page host=test --annota
 $amtool $am alert add alertname=CelestiaMonTest severity=message host=test --annotation=summary='celestia-validator-monitoring test'
 ```
 
-**Dead-man.** On the monitor, run `sudo systemctl stop celestia-mon-alertmanager`, wait until the dead-man service alerts you through PagerDuty and its other channel, then `sudo systemctl start celestia-mon-alertmanager`.
+**Dead-man.** In the same root shell, silence the heartbeat alone: every other alert still goes out.
+
+```sh
+$amtool $am silence add alertname=Watchdog --duration=1h --comment="dead-man drill"
+```
+
+When the dead-man service has alerted you through PagerDuty and its other channel, end the silence with `$amtool $am silence expire <ID>` (the ID `silence add` printed); the heartbeat resumes within about 2 minutes.
 
 [alerts.md](alerts.md) describes every alert and what to check first. Where the monitor shares a disk with the validator or Fibre, check the impact of Prometheus's compactions once it has run for a few hours ([reference.md](reference.md#compactions-on-a-shared-disk)).
 
@@ -194,7 +199,7 @@ When you stop a node that a Fibre on another box reads, silence that Fibre box t
 
 **Monthly drill.** Once a month:
 
-1. **Dead-man:** stop Alertmanager on the monitor until the dead-man service alerts you, then start it again (step 7).
+1. **Dead-man:** silence the Watchdog on the monitor until the dead-man service alerts you, then expire the silence (step 7).
 2. **Alert channels:** send a test alert of each severity (step 7) and check that both arrive.
 3. **Boxes:** `sudo celestia-mon-doctor` on every box.
 4. **Drift:** `sudo ./install.sh --check` on every box. "The dry run finds nothing to change." means the box still matches the inventory.
