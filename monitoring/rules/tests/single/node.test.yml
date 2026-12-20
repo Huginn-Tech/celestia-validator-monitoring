@@ -214,7 +214,7 @@ tests:
               runbook: "https://github.com/Huginn-Tech/celestia-validator-monitoring/blob/main/docs/alerts.md#nodenotadvancing"
 
   # The last own signature is at 5m (height 1049). From 6m the gap is above 10 blocks,
-  # and after 2 more minutes the alert fires.
+  # and at the next evaluation the alert fires.
   - name: Jailed validator; the last signed height freezes while the chain moves
     interval: 1m
     input_series:
@@ -225,10 +225,10 @@ tests:
           cometbft_consensus_validator_last_signed_height{chain_id="celestia",job="celestia-app",instance="10.10.0.11:26660",host="node-1",role="validator",validator_address="0123456789ABCDEF0123456789ABCDEF01234567"}
         values: '999+10x5 1049x25'
     alert_rule_test:
-      - eval_time: 7m
+      - eval_time: 6m
         alertname: ValidatorNotSigning
         exp_alerts: []
-      - eval_time: 8m
+      - eval_time: 7m
         alertname: ValidatorNotSigning
         exp_alerts:
           - exp_labels:
@@ -238,7 +238,7 @@ tests:
               runbook: "https://github.com/Huginn-Tech/celestia-validator-monitoring/blob/main/docs/alerts.md#validatornotsigning"
 
   # The gap is 11 blocks for exactly one minute (6m), then the validator signs again.
-  - name: One short gap above 10 blocks that closes within 2 minutes stays quiet
+  - name: One short gap above 10 blocks that closes by the next evaluation stays quiet
     interval: 1m
     input_series:
       - series: >-
@@ -255,7 +255,10 @@ tests:
         alertname: ValidatorNotSigning
         exp_alerts: []
 
-  - name: Restart; the last signed height is absent until the first own signature, which comes in time
+  # After a restart the last signed height is absent until the first own signature at 12m. The gap
+  # is read at 10m and 11m, so the page fires at 11m and resolves at 12m: a planned restart needs a
+  # silence.
+  - name: Restart; the last signed height is absent for two evaluations, so the page fires until the first own signature
     interval: 1m
     input_series:
       - series: >-
@@ -265,6 +268,17 @@ tests:
           cometbft_consensus_validator_last_signed_height{chain_id="celestia",job="celestia-app",instance="10.10.0.11:26660",host="node-1",role="validator",validator_address="0123456789ABCDEF0123456789ABCDEF01234567"}
         values: '999+10x9 stale _ 1119+10x8'
     alert_rule_test:
+      - eval_time: 10m
+        alertname: ValidatorNotSigning
+        exp_alerts: []
+      - eval_time: 11m
+        alertname: ValidatorNotSigning
+        exp_alerts:
+          - exp_labels:
+              severity: page
+            exp_annotations:
+              summary: "No signature seen for more than 10 blocks."
+              runbook: "https://github.com/Huginn-Tech/celestia-validator-monitoring/blob/main/docs/alerts.md#validatornotsigning"
       - eval_time: 12m
         alertname: ValidatorNotSigning
         exp_alerts: []
@@ -275,7 +289,7 @@ tests:
   # The node is read from the start and never shows a last signed height: a wrong key, or a
   # validator out of the active set. Every node's endpoint answers, so no unread node can be the
   # one that signs, and the page comes as it did: the chain is seen to move from 1m, and it fires
-  # 2 minutes later.
+  # at the next evaluation.
   - name: A node that is read and has never signed; ValidatorNotSigning pages
     interval: 1m
     input_series:
@@ -286,10 +300,10 @@ tests:
           cometbft_consensus_height{chain_id="celestia",job="celestia-app",instance="10.10.0.11:26660",host="node-1",role="validator"}
         values: '1000+10x10'
     alert_rule_test:
-      - eval_time: 2m
+      - eval_time: 1m
         alertname: ValidatorNotSigning
         exp_alerts: []
-      - eval_time: 3m
+      - eval_time: 2m
         alertname: ValidatorNotSigning
         exp_alerts:
           - exp_labels:

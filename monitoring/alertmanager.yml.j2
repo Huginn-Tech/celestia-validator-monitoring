@@ -132,10 +132,11 @@ route:
         - 'alertname="RaidDegraded"'
       repeat_interval: 24h
     # Two nodes get the validator's signatures (ValidatorSigningTwice): a double sign can follow at
-    # any height, so the page goes out at once, without the 30 seconds that group other alerts.
+    # any height. Signatures that stopped (ValidatorNotSigning): every block from then on is missed.
+    # Both pages go out at once, without the 30 seconds that group other alerts.
     - receiver: page
       matchers:
-        - 'alertname="ValidatorSigningTwice"'
+        - 'alertname=~"ValidatorSigningTwice|ValidatorNotSigning"'
       group_wait: 0s
     - receiver: page
       matchers:

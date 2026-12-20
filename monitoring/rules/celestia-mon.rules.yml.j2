@@ -565,7 +565,10 @@ groups:
           or max(cometbft_consensus_height{job="celestia-app"}) * 0
           and on () {{ had('cometbft_consensus_validator_last_signed_height', 'ValidatorNotSigning') }}) > {{ th.not_signing_blocks }}
           and on () changes(max(cometbft_consensus_height{job="celestia-app"})[5m:]) > 0
-        for: 2m
+        # Every block without a signature is a missed block, so the page comes at the second
+        # evaluation that sees the gap, and Alertmanager sends it at once: about a minute after the
+        # signatures stop. A planned restart or tmkms repoint pages too unless silenced first.
+        for: 15s
         labels:
           severity: page
         annotations:

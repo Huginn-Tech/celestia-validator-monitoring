@@ -34,7 +34,7 @@ tests:
   # signed height until tmkms is pointed at fibre-1, whose first signature arrives at 20m. Prometheus
   # cannot tell a dead host from one it cannot reach, so the description names val-1 as unreachable
   # and does not claim that it signs.
-  - name: Validator host down; ValidatorNotSigning pages after 2m and resolves once fibre-1 signs
+  - name: Validator host down; ValidatorNotSigning pages at the next evaluation and resolves once fibre-1 signs
     interval: 1m
     input_series:
       - series: >-
@@ -56,10 +56,10 @@ tests:
           cometbft_consensus_validator_last_signed_height{chain_id="celestia",job="celestia-app",instance="10.20.0.2:26660",host="fibre-1",role="backup_node",validator_address="0123456789ABCDEF0123456789ABCDEF01234567"}
         values: '_x20 1199+10x20'
     alert_rule_test:
-      - eval_time: 11m
+      - eval_time: 10m
         alertname: ValidatorNotSigning
         exp_alerts: []
-      - eval_time: 12m
+      - eval_time: 11m
         alertname: ValidatorNotSigning
         exp_alerts:
           - exp_labels:
@@ -89,8 +89,8 @@ tests:
 
   # tmkms is pointed at fibre-1 at 10m while val-1 keeps running: val-1's last signed height stays
   # at 1089 and fibre-1's first signature arrives at 11m. The highest last signed height follows
-  # the node that signs, and the one-minute gap does not last 2 minutes. Without its signer val-1
-  # commits a block only every 5 minutes, so it falls behind, and NodeBehind reports it.
+  # the node that signs, and the gap, read at one evaluation, is gone at the next. Without its
+  # signer val-1 commits a block only every 5 minutes, so it falls behind, and NodeBehind reports it.
   - name: tmkms pointed at the backup node while val-1 runs; no page, NodeBehind for val-1
     interval: 1m
     input_series:
@@ -155,10 +155,10 @@ tests:
           cometbft_consensus_validator_last_signed_height{chain_id="celestia",job="celestia-app",instance="10.20.0.2:26660",host="fibre-1",role="backup_node",validator_address="0123456789ABCDEF0123456789ABCDEF01234567"}
         values: '999+10x10 1099x20'
     alert_rule_test:
-      - eval_time: 12m
+      - eval_time: 11m
         alertname: ValidatorNotSigning
         exp_alerts: []
-      - eval_time: 13m
+      - eval_time: 12m
         alertname: ValidatorNotSigning
         exp_alerts:
           - exp_labels:
@@ -380,7 +380,7 @@ tests:
         exp_alerts: []
 
   # val-1 goes down at 10m as above and tmkms is never pointed at fibre-1, for more than a day.
-  # The page fires at 12m. The last signed height read last is the one at 9m, which leaves the
+  # The page fires at 11m. The last signed height read last is the one at 9m, which leaves the
   # day's window at 24h9m: from then the page holds on its own ALERTS series, each evaluation
   # reading the one before, so it is still firing at 25h with no last signed height in the window.
   - name: Validator host down for more than a day; ValidatorNotSigning holds past the day
@@ -411,10 +411,10 @@ tests:
         eval_time: 24h9m
         exp_samples: []
     alert_rule_test:
-      - eval_time: 11m
+      - eval_time: 10m
         alertname: ValidatorNotSigning
         exp_alerts: []
-      - eval_time: 12m
+      - eval_time: 11m
         alertname: ValidatorNotSigning
         exp_alerts:
           - exp_labels:
