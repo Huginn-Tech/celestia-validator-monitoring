@@ -598,4 +598,4 @@ With the monitor on a host of its own, as `mon-1` in the [mainnet layout](layout
 3. Outbound HTTPS from the monitor to the dead-man service and to the receivers, and the URL in `celestia_mon_deadman_webhook_url`.
 4. Prometheus's disk: `df -h /var/lib/celestia-mon/prometheus`, and `journalctl -u celestia-mon-prometheus -n 100 | grep 'write to WAL'`.
 
-The heartbeat resumes one hour after the last failed notification. To test the chain end to end, stop Alertmanager on the monitor for longer than the dead-man period, then start it again (see [quickstart step 7](quickstart.md#7-open-grafana-and-test-the-alert-paths)).
+The heartbeat resumes one hour after the last failed notification. To test the chain end to end, silence the Watchdog alone (`alertname=Watchdog`) for longer than the dead-man period, then expire the silence (see [quickstart step 7](quickstart.md#7-open-grafana-and-test-the-alert-paths)).

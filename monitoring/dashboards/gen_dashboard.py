@@ -1705,7 +1705,7 @@ def intro(s):
          "its metrics cannot be read. On a young install, or when Prometheus's size limit holds less, it covers the "
          "days Prometheus has. Nil votes count as missed. Explorers show uptime over the chain's slashing window "
          "(about 10,000 blocks), so their number can differ." % s.days,
-         signed_share(s, "%dd" % s.days, "5m", 300),
+         "floor((%s) * 10000) / 10000" % signed_share(s, "%dd" % s.days, "5m", 300),
          dict(unit="percentunit", decimals=2, no_value="No data",
               mappings=range_map(0.99995, 1, "100%") + special_map("nan", "No data"))),
     ]
@@ -2319,11 +2319,12 @@ def uptime_column(pid, title, lanes, height):
     """The uptime of each lane, printed on the lane itself: a state timeline with the same lanes,
     height, chrome, step and rowHeight as the bars beside it and invisible fill. Its lane-name axis is
     1 px wide, so its plot is inset like the bars' and each value sits on its line. Each query is the
-    uptime read once, at the end of the range, and held over it; every query returns a value, so no
+    uptime read once, at the end of the range, rounded down so that only a lane that lost nothing reads
+    100%, and held over it; every query returns a value, so no
     value slides into another line's place. The lane names are distinct zero-width spaces, so no label
     shows. No description: the History panel explains the values."""
-    targets = [target(ref, "last_over_time((%s %s)[1m:1m] @ end())" % (up, UP_LOST), ZERO_WIDTH * (i + 1),
-                      interval="1m")
+    targets = [target(ref, "last_over_time((floor((%s %s) * 10000) / 10000)[1m:1m] @ end())" % (up, UP_LOST),
+                      ZERO_WIDTH * (i + 1), interval="1m")
                for i, (ref, _, _, up, _) in enumerate(lanes)]
     defaults = {"color": {"fixedColor": "transparent", "mode": "fixed"}, "decimals": 2, "unit": "percentunit",
                 "thresholds": steps(("text", None)),

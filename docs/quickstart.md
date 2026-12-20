@@ -36,9 +36,8 @@ On each box you install on, as your own user, download a release from the reposi
 ```sh
 tag=vX.Y.Z   # the release you install
 url=https://github.com/Huginn-Tech/celestia-validator-monitoring/releases/download/$tag
-curl -fsSLO "$url/celestia-validator-monitoring-$tag.tar.gz" && curl -fsSLO "$url/SHA256SUMS"
-sha256sum -c SHA256SUMS   # must print: celestia-validator-monitoring-<tag>.tar.gz: OK
-tar -xzf "celestia-validator-monitoring-$tag.tar.gz" && cd "celestia-validator-monitoring-$tag"
+curl -fsSLO "$url/celestia-validator-monitoring-$tag.tar.gz" && curl -fsSLO "$url/SHA256SUMS" &&
+  sha256sum -c SHA256SUMS && tar -xzf "celestia-validator-monitoring-$tag.tar.gz" && cd "celestia-validator-monitoring-$tag"
 ```
 
 The KMS box needs nothing, unless you want its disks watched ([layouts.md](layouts.md#kms)). To install a commit you reviewed in a clone of the repository, pack a copy yourself: [reference.md](reference.md#install-from-a-copy-you-pack-yourself).
@@ -176,7 +175,13 @@ $amtool $am alert add alertname=CelestiaMonTest severity=page host=test --annota
 $amtool $am alert add alertname=CelestiaMonTest severity=message host=test --annotation=summary='celestia-validator-monitoring test'
 ```
 
-**Dead-man.** On the monitor, run `sudo systemctl stop celestia-mon-alertmanager`, wait until the dead-man service alerts you through PagerDuty and its other channel, then `sudo systemctl start celestia-mon-alertmanager`.
+**Dead-man.** In the same root shell, silence the heartbeat alone: every other alert still goes out.
+
+```sh
+$amtool $am silence add alertname=Watchdog --duration=1h --comment="dead-man drill"
+```
+
+When the dead-man service has alerted you through PagerDuty and its other channel, end the silence with `$amtool $am silence expire <ID>` (the ID `silence add` printed); the heartbeat resumes within about 2 minutes.
 
 [alerts.md](alerts.md) describes every alert and what to check first. Where the monitor shares a disk with the validator or Fibre, check the impact of Prometheus's compactions once it has run for a few hours ([reference.md](reference.md#compactions-on-a-shared-disk)).
 
@@ -194,7 +199,7 @@ When you stop a node that a Fibre on another box reads, silence that Fibre box t
 
 **Monthly drill.** Once a month:
 
-1. **Dead-man:** stop Alertmanager on the monitor until the dead-man service alerts you, then start it again (step 7).
+1. **Dead-man:** silence the Watchdog on the monitor until the dead-man service alerts you, then expire the silence (step 7).
 2. **Alert channels:** send a test alert of each severity (step 7) and check that both arrive.
 3. **Boxes:** `sudo celestia-mon-doctor` on every box.
 4. **Drift:** `sudo ./install.sh --check` on every box. "The dry run finds nothing to change." means the box still matches the inventory.
